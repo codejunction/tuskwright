@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { api, isDesktop, saveText, type Compared, type Node, type Options, type Script } from '$lib/api';
+  import { api, isDesktop, pick, saveText, type Compared, type Node, type Options, type Script } from '$lib/api';
   import { sqlView, mergeView } from '$lib/cm';
   import SourceField from '$lib/SourceField.svelte';
 
@@ -277,6 +277,9 @@
       toast(`Project created with ${r.files} files`);
       remember(exportDir.trim());
       exporting = false;
+      a = exportDir.trim();
+      b = exportSource.trim();
+      await compare();
     } catch (e) {
       toast(String(e instanceof Error ? e.message : e), 'error');
     } finally {
@@ -285,6 +288,18 @@
   }
 
   let showOptions = $state(false);
+
+  function newProject() {
+    showOptions = false;
+    exportSource = [a, b].find((s) => /^postgres(ql)?:\/\//i.test(s.trim())) ?? '';
+    exportDir = '';
+    exporting = true;
+  }
+
+  async function browseDir() {
+    const d = await pick('project');
+    if (d) exportDir = d;
+  }
 
   function onKey(e: KeyboardEvent) {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -323,6 +338,7 @@
     </div>
 
     <div class="actions">
+      <button class="btn tall" onclick={newProject} title="Create a project from a database">New project…</button>
       <div class="menu-wrap">
         <button class="btn" aria-expanded={showOptions} onclick={() => (showOptions = !showOptions)}>
           Options
@@ -338,14 +354,6 @@
             {/each}
             <div class="menu-foot">
               <button class="btn ghost" onclick={() => (options = { ...defaultOptions })}>Reset</button>
-              <button
-                class="btn ghost"
-                onclick={() => {
-                  showOptions = false;
-                  exportSource = b || a;
-                  exporting = true;
-                }}>Export to new project…</button
-              >
             </div>
           </div>
         {/if}
@@ -378,6 +386,13 @@
           <li><span>2</span>Pull database changes into a project: A = project, B = database.</li>
           <li><span>3</span>Review a release: A = last release's dump, B = this one.</li>
         </ul>
+        <div class="cta">
+          <div>
+            <strong>No project yet?</strong>
+            <span>Create one from an existing database: one SQL file per object, ready for version control.</span>
+          </div>
+          <button class="btn primary" onclick={newProject}>Create project from database…</button>
+        </div>
         <p class="muted">Projects use pgCodeKeeper's layout, so existing pgCodeKeeper projects open as they are.</p>
       </div>
     </section>
@@ -586,18 +601,24 @@
 
 {#if exporting}
   <div class="scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && (exporting = false)}>
-    <div class="dialog" role="dialog" aria-modal="true" aria-label="Export to project" tabindex="-1">
-      <h2>Export to a new project</h2>
-      <p>Writes every object of the source into a folder, one file per object.</p>
-      <SourceField label="Source" hint="database, project or dump" bind:value={exportSource} {recent} />
+    <div class="dialog" role="dialog" aria-modal="true" aria-label="New project" tabindex="-1">
+      <h2>Create a project from a database</h2>
+      <p>
+        Reads the schema and writes every object into a folder, one SQL file per object, in pgCodeKeeper's layout.
+        The folder must be new or empty. A dump or another project works as the source too.
+      </p>
+      <SourceField label="Database" hint="postgres://user@host/db" bind:value={exportSource} {recent} />
       <label class="plain">
         <span>New project folder</span>
-        <input bind:value={exportDir} placeholder="C:\\work\\my-db" spellcheck="false" />
+        <div class="row-input">
+          <input bind:value={exportDir} placeholder="C:\\work\\my-db" spellcheck="false" />
+          {#if isDesktop}<button class="btn" type="button" onclick={browseDir}>Browse…</button>{/if}
+        </div>
       </label>
       <div class="dialog-foot">
         <button class="btn" onclick={() => (exporting = false)}>Cancel</button>
         <button class="btn primary" disabled={exportBusy || !exportSource.trim() || !exportDir.trim()} onclick={doExport}
-          >{exportBusy ? 'Exporting…' : 'Export'}</button
+          >{exportBusy ? 'Creating…' : 'Create project'}</button
         >
       </div>
     </div>
@@ -768,6 +789,15 @@
   .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
   .danger-fill { background: var(--danger) !important; border-color: var(--danger) !important; color: #fff !important; }
   .plain { display: grid; gap: 4px; }
+  .row-input { display: flex; gap: 6px; }
+  .row-input input { flex: 1; min-width: 0; }
+  .tall { height: 34px; }
+  .cta {
+    display: flex; align-items: center; gap: 16px; margin: 0 0 16px; padding: 14px 16px;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2);
+  }
+  .cta div { flex: 1; display: grid; gap: 2px; font-size: 13px; }
+  .cta span { color: var(--muted); }
   .plain span { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
   .plain input { height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font: 12px var(--mono); outline: 0; }
   .plain input:focus { border-color: var(--accent); }

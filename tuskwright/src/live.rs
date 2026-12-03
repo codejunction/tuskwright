@@ -35,11 +35,86 @@ pub fn dump_schema(url: &str) -> Result<String, Error> {
         )));
     }
     let text = String::from_utf8(out.stdout).map_err(|e| Error::Load(e.to_string()))?;
-    Ok(text
+    let text = text
         .lines()
         .filter(|l| !l.starts_with('\\'))
         .collect::<Vec<_>>()
-        .join("\n"))
+        .join("\n");
+    Ok(fold_view_placeholders(&text))
+}
+
+/// pg_dump breaks a view's dependency on a primary key (`GROUP BY` on it) by creating a
+/// placeholder view first and `CREATE OR REPLACE VIEW` with the real query after the
+/// constraint. The loader, like pgCodeKeeper's, rejects the second as a duplicate, so the real
+/// query takes the placeholder's place (before the view's OWNER and COMMENT statements).
+fn fold_view_placeholders(sql: &str) -> String {
+    if !sql.contains("CREATE OR REPLACE VIEW") {
+        return sql.to_owned();
+    }
+    let Ok(parts) = pg_query::split_with_parser(sql) else {
+        return sql.to_owned();
+    };
+    let mut out: Vec<String> = parts.iter().map(|s| s.to_string()).collect();
+    let mut first = std::collections::HashMap::new();
+    for i in 0..out.len() {
+        let Some((name, replace)) = view_of(&out[i]) else {
+            continue;
+        };
+        match first.get(&name) {
+            Some(&j) if replace => out[j] = std::mem::take(&mut out[i]),
+            None => {
+                first.insert(name, i);
+            }
+            _ => {}
+        }
+    }
+    let mut text = String::new();
+    for s in out.iter().filter(|s| !s.trim().is_empty()) {
+        text.push_str(s.trim());
+        text.push_str(";\n\n");
+    }
+    text
+}
+
+/// The qualified name of a `CREATE [OR REPLACE] VIEW` statement and whether it replaces.
+fn view_of(stmt: &str) -> Option<((String, String), bool)> {
+    if !stmt.contains("VIEW") {
+        return None;
+    }
+    let parsed = pg_query::parse(stmt, 0).ok()?;
+    let node = parsed
+        .protobuf
+        .stmts
+        .first()?
+        .stmt
+        .as_ref()?
+        .node
+        .as_ref()?;
+    let pg_query::NodeEnum::ViewStmt(v) = node else {
+        return None;
+    };
+    let rv = v.view.as_ref()?;
+    Some(((rv.schemaname.clone(), rv.relname.clone()), v.replace))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn folds_pg_dump_view_placeholders() {
+        let dump = "CREATE SCHEMA s;\nCREATE TABLE s.t (id integer NOT NULL, n integer);\n\
+            CREATE VIEW s.v AS\n SELECT NULL::integer AS id,\n    NULL::bigint AS total;\n\
+            ALTER VIEW s.v OWNER TO postgres;\n\
+            ALTER TABLE ONLY s.t ADD CONSTRAINT t_pkey PRIMARY KEY (id);\n\
+            CREATE OR REPLACE VIEW s.v AS\n SELECT t.id, sum(t.n) AS total FROM s.t GROUP BY t.id;\n";
+        let folded = super::fold_view_placeholders(dump);
+        assert!(!folded.contains("NULL::integer"), "{folded}");
+        assert!(
+            folded.find("sum(t.n)") < folded.find("OWNER TO"),
+            "{folded}"
+        );
+        let db = crate::loader::load(&folded, &crate::Settings::default()).expect("loads");
+        assert!(db.st(0).descendants().iter().any(|s| s.bare_name() == "v"));
+    }
 }
 
 /// Loads a live database's schema into the model.
