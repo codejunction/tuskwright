@@ -1,0 +1,15 @@
+{
+  "unit": "src/main/java/org/pgcodekeeper/core/database/pg/utils/",
+  "files": 3,
+  "fingerprint": "42537b3abf862a63",
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false
+  },
+  "cases": 2343,
+  "cases_hash": "69f1c742fa2691a6",
+  "generated": 2399,
+  "dropped": 0,
+  "inapplicable": 56
+}

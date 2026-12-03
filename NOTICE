@@ -1,0 +1,8 @@
+Tuskwright
+Copyright 2026 the Tuskwright contributors
+
+This product is a Rust port of pgCodeKeeper (https://github.com/pgcodekeeper/pgcodekeeper-core),
+Copyright TAXTELECOM LLC, licensed under the Apache License, Version 2.0.
+
+The SQL fixtures under fixtures/ are copied unchanged from pgCodeKeeper's test resources
+(src/test/resources/org/pgcodekeeper/core/it/diff/pg and .../it/depcies/pg).

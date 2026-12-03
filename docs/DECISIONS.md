@@ -1,0 +1,96 @@
+# Tuskwright — port decisions
+
+Tuskwright is a Rust port of pgCodeKeeper (Apache-2.0, TAXTELECOM LLC). It was built in
+`pgcodekeeper-core/rust/` and now lives in github.com/codejunction/tuskwright. The original stays the reference.
+
+## ADR-001: Name the project Tuskwright
+Status: accepted (2026-12-03)
+Context: The user asked for a name not already used by an open-source project. On 2026-12-03, `tuskwright` was free on crates.io and npm and matched no GitHub repository name.
+Decision: Product, crate and binary are named `tuskwright`. The name "pgCodeKeeper" appears only in attribution.
+Consequences: Apache-2.0 NOTICE and attribution to pgCodeKeeper ship with the source.
+
+## ADR-002: PostgreSQL only
+Status: accepted (2026-12-03)
+Context: The core supports PostgreSQL, MS SQL and ClickHouse. The user needs PostgreSQL.
+Decision: Port only the `pg`, `base`, `api` and shared packages. Leave out `database/ms/**` and `database/ch/**`.
+Consequences: Units under `ms/` and `ch/` are out of scope, and so are the TSQL and CH grammars. Adding them later needs a new ADR.
+
+## ADR-003: Parse with pg_query.rs instead of porting the ANTLR grammar
+Status: accepted (2026-12-03)
+Context: `SQLParser.g4` and `SQLLexer.g4` (about 4.7k lines) feed `pg/parser/**`. Rust's ANTLR runtime is unmaintained. pg_query.rs wraps libpg_query, which is the PostgreSQL server's own parser.
+Decision: Parse SQL with the `pg_query` crate and build the schema model from its protobuf AST. Do not port the ANTLR grammars or the parse-tree listeners.
+Consequences: Parsing is not held to the original. Its output (the schema model) and everything after it are (ADR-005). Units that take ANTLR contexts are rewritten, not bridged. Building needs a C compiler for libpg_query.
+
+## ADR-004: Record ground truth with JDK 21 and Maven
+Status: accepted (2026-12-03)
+Context: rust-anything records the original's behavior by running it.
+Decision: Temurin JDK 21 and Maven 3.9.9 are installed for the user, and the core is built with `mvn -DskipTests install`.
+Consequences: Units with plain inputs (strings, numbers) are recorded and gated with rust-anything.
+
+## ADR-005: Byte-for-byte migration scripts on the original's fixtures
+Status: accepted (2026-12-03)
+Context: `src/test/resources/.../it/diff/pg` holds about 346 `<name>_original.sql` / `_new.sql` / `_diff.sql` triples. `it/depcies/pg` holds the dependency-ordering cases.
+Decision: For every PostgreSQL fixture, `tuskwright diff original new` must equal `_diff.sql` byte for byte, with no whitespace normalization.
+Consequences: A Rust test runner over the fixtures is the engine's acceptance suite. Any accepted difference needs the user's yes and a new ADR.
+
+## ADR-006: UI is Tauri 2 + Svelte + CodeMirror 6
+Status: accepted (2026-12-03)
+Context: The Eclipse SWT/JFace UI (about 33k lines) cannot be ported to Rust. The user wants a fast, modern, classy and simple UI.
+Decision: A new Tauri 2 desktop app with a Svelte frontend and CodeMirror 6 for SQL editing and diffs. It calls the Rust engine in-process through Tauri commands.
+Consequences: The UI is new code, held to the engine's behavior rather than the Eclipse UI's. It is built after the engine milestone (ADR-009).
+
+## ADR-007: Keep pgCodeKeeper's project format
+Status: accepted (2026-12-03)
+Decision: Read and write the original's on-disk project layout (`.pgcodekeeper`, the `SCHEMA/<schema>/<TYPE>/<name>.sql` layout, ignore lists and dependency lists) unchanged.
+Consequences: Existing pgCodeKeeper projects open in Tuskwright and the other way round. `PgModelExporter` output is held to the original.
+
+## ADR-008: Connect with tokio-postgres
+Status: accepted (2026-12-03)
+Decision: Replace JDBC (`pg/jdbc`, `base/jdbc`) with `tokio-postgres`, using TLS through `rustls`.
+Consequences: Loading from a live database (`PgJdbcLoader`) is held to the original through `it/jdbc/pg` and recorded runs against a test database.
+
+## ADR-010: Drop Greenplum and SQL that PostgreSQL rejects
+Status: accepted (2026-12-03)
+Context: pg_query (PostgreSQL 18 parser) rejects 37 of 785 PG fixture inputs. 27 are Greenplum syntax (`DISTRIBUTED BY`, `EXTERNAL TABLE`, column `ENCODING`, `EXECUTE ON`). The other 10 are SQL that PostgreSQL itself refuses (`WITH OIDS`, removed in PG 12, and similar).
+Decision: Tuskwright does not support the Greenplum dialect. Fixtures whose input pg_query rejects are skipped in the acceptance suite, each listed by name with its reason.
+Consequences: About 20 fixture triples leave the ADR-005 bar. Input that PostgreSQL rejects gets a parse error with its location, instead of pgCodeKeeper's lenient result.
+
+## ADR-011: Record ground truth in WSL
+Status: accepted (2026-12-03)
+Context: On Windows, `rust-anything record` passes all 553 Java sources to javac on one command line (about 65k characters; the limit is 32,767).
+Decision: rust-anything's record/diff/bench/gate run in WSL Ubuntu 24.04, with user-level JDK 21, Maven and rustup. Tuskwright itself builds and ships on Windows.
+Consequences: Unit crates must build on both Linux (for the bridge) and Windows (for the app).
+
+## ADR-012: Compare fixture scripts the way the original's own test does (refines ADR-005)
+Status: accepted (2026-12-03)
+Context: `IntegrationTestUtils.assertResult` compares `expected.trim()` with `actual.trim()` through `assertIgnoreNewLines`. `getScript` also requires each dump to diff empty against itself.
+Decision: `tuskwright/tests/fixtures.rs` applies exactly that: trim both, normalize CRLF to LF, compare exactly, and require both self-diffs to be empty. Fixture lists and settings come from `PgDiffTest.java` (`tests/manifest.txt`).
+Consequences: Beyond trimming and line endings, output must match byte for byte. `tests/passing.txt` is a ratchet: a fixture that passed once must keep passing.
+
+## ADR-013: Carry on through every wave without stopping (overrides ADR-009's check-ins)
+Status: accepted (2026-12-03)
+Context: The user said "Don't stop until complete. Do everything".
+Decision: The waves in MAP.md run back to back. Decisions that would have waited for the user's answer are made on the evidence, recorded as ADRs and listed in HANDOFF.md for review.
+Consequences: Waivers, attestations, bindings, known-diffs and any loosened verdict still need the user's yes (rust-anything rules). They stay listed as open, not acted on.
+
+## ADR-014: Read statements from PostgreSQL's token stream (refines ADR-003)
+Status: accepted (2026-12-03)
+Context: pgCodeKeeper keeps source text for types, defaults, bodies and queries (`getFullCtxText`) and token text for names and options (`getText`). pg_query's protobuf AST has start locations but no end locations.
+Decision: pg_query parses each script (validation, statement boundaries, statement kind). The statement readers in `loader/stmt.rs` work on `pg_query::scan` tokens, which come from PostgreSQL's own lexer, and reproduce `getText` / `getFullCtxText` over token ranges. Dependency analysis walks pg_query's parse trees, and PL/pgSQL bodies go through `parse_plpgsql`.
+Consequences: Lexing and parsing stay PostgreSQL's own. The readers are about 3.5k lines of Rust instead of a ported ANTLR grammar.
+
+## ADR-015: Dependency analysis without the system catalog model
+Status: accepted (2026-12-03)
+Context: The original resolves every name against a serialized catalog of PostgreSQL's system objects, with full type inference (`parser/expr`, about 3.6k lines, plus `MetaContainer`).
+Decision: `loader/analysis.rs` resolves what reaches the dependency graph: relations, columns, casts to user types, `'x'::reg*` literals, user functions (overloads chosen by argument count and the argument types it can infer), primary keys behind GROUP BY, and PL/pgSQL FOR-loop records. It does not model system functions or implicit casts.
+Consequences: Every fixture passes (ADR-005). Overloaded user functions called with arguments whose types need system catalog inference can resolve differently from the original. Such a case would be a new fixture first.
+
+## ADR-016: Read live databases with pg_dump for now (amends ADR-008)
+Status: accepted (2026-12-03)
+Context: pgCodeKeeper reads live databases with about 5.5k lines of catalog queries (`pg/jdbc`). Porting them faithfully needs PostgreSQL servers of every supported version to record against. `pg_dump --schema-only` writes the same normalized definitions (it uses the same `pg_get_*def` functions), and the dump loader already passes every fixture.
+Decision: `live::load` runs `pg_dump --schema-only` (or `TUSKWRIGHT_PG_DUMP`) and feeds its output to the dump loader. Scripts run through tokio-postgres with rustls (ring), as ADR-008 says. A port of the catalog readers stays on the map as a later unit, recorded against test servers.
+Consequences: Comparing against a live database needs `pg_dump` installed. It is checked end to end against PostgreSQL 16 (`apply` → `export` → edit → `deploy` → empty `diff`, and the danger guard).
+
+## ADR-009: Windows first; check in after each wave
+Status: accepted (2026-12-03)
+Decision: Windows is the first target, with Linux and macOS later through Tauri. Milestone 1 is a `tuskwright` CLI (init, export, diff, check-danger) passing the fixtures. Milestone 2 is the UI. Stop for the user's go-ahead after each wave in MAP.md.

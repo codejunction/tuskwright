@@ -1,0 +1,6 @@
+target/
+node_modules/
+tuskwright-app/build/
+tuskwright-app/.svelte-kit/
+tuskwright-app/src-tauri/gen/schemas/
+*.log

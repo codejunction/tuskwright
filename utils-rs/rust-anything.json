@@ -1,0 +1,306 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "src/main/java/org/pgcodekeeper/core/database/pg/utils/",
+  "language": "java",
+  "kind": "ffi",
+  "crate_name": "utils-rs",
+  "exports": [
+    {
+      "name": "isValidId",
+      "file": "src/main/java/org/pgcodekeeper/core/database/pg/utils/PgDiffUtils.java",
+      "line": 48,
+      "params": [
+        {
+          "name": "id",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        },
+        {
+          "name": "allowKeywords",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false,
+          "native_type": "boolean"
+        },
+        {
+          "name": "allowCaps",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false,
+          "native_type": "boolean"
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "boolean",
+      "prototype": "org.pgcodekeeper.core.database.pg.utils.PgDiffUtils.isValidId(String id, boolean allowKeywords, boolean allowCaps)"
+    },
+    {
+      "name": "getQuotedName",
+      "file": "src/main/java/org/pgcodekeeper/core/database/pg/utils/PgDiffUtils.java",
+      "line": 109,
+      "params": [
+        {
+          "name": "name",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "String",
+      "prototype": "org.pgcodekeeper.core.database.pg.utils.PgDiffUtils.getQuotedName(String name)"
+    },
+    {
+      "name": "quoteName",
+      "file": "src/main/java/org/pgcodekeeper/core/database/pg/utils/PgDiffUtils.java",
+      "line": 119,
+      "params": [
+        {
+          "name": "name",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "String",
+      "prototype": "org.pgcodekeeper.core.database.pg.utils.PgDiffUtils.quoteName(String name)"
+    },
+    {
+      "name": "quoteStringDollar",
+      "file": "src/main/java/org/pgcodekeeper/core/database/pg/utils/PgDiffUtils.java",
+      "line": 131,
+      "params": [
+        {
+          "name": "contents",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "String",
+      "prototype": "org.pgcodekeeper.core.database.pg.utils.PgDiffUtils.quoteStringDollar(String contents)"
+    },
+    {
+      "name": "unquoteQuotedName",
+      "file": "src/main/java/org/pgcodekeeper/core/database/pg/utils/PgDiffUtils.java",
+      "line": 151,
+      "params": [
+        {
+          "name": "name",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "String",
+      "prototype": "org.pgcodekeeper.core.database.pg.utils.PgDiffUtils.unquoteQuotedName(String name)"
+    },
+    {
+      "name": "unquoteQuotedString",
+      "file": "src/main/java/org/pgcodekeeper/core/database/pg/utils/PgDiffUtils.java",
+      "line": 162,
+      "params": [
+        {
+          "name": "s",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        },
+        {
+          "name": "start",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "String",
+      "prototype": "org.pgcodekeeper.core.database.pg.utils.PgDiffUtils.unquoteQuotedString(String s, int start)"
+    },
+    {
+      "name": "startsWithId",
+      "file": "src/main/java/org/pgcodekeeper/core/database/pg/utils/PgDiffUtils.java",
+      "line": 174,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        },
+        {
+          "name": "id",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        },
+        {
+          "name": "offset",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "boolean",
+      "prototype": "org.pgcodekeeper.core.database.pg.utils.PgDiffUtils.startsWithId(String text, String id, int offset)"
+    },
+    {
+      "name": "isValidLanguage",
+      "file": "src/main/java/org/pgcodekeeper/core/database/pg/utils/PgDiffUtils.java",
+      "line": 192,
+      "params": [
+        {
+          "name": "language",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "boolean",
+      "prototype": "org.pgcodekeeper.core.database.pg.utils.PgDiffUtils.isValidLanguage(String language)"
+    },
+    {
+      "name": "getDefaultObjectName",
+      "file": "src/main/java/org/pgcodekeeper/core/database/pg/utils/PgDiffUtils.java",
+      "line": 217,
+      "params": [
+        {
+          "name": "tableName",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        },
+        {
+          "name": "columnName",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        },
+        {
+          "name": "suffix",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "String",
+      "prototype": "org.pgcodekeeper.core.database.pg.utils.PgDiffUtils.getDefaultObjectName(String tableName, String columnName, String suffix)"
+    },
+    {
+      "name": "isSystemSchema",
+      "file": "src/main/java/org/pgcodekeeper/core/database/pg/utils/PgDiffUtils.java",
+      "line": 322,
+      "params": [
+        {
+          "name": "schema",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "boolean",
+      "prototype": "org.pgcodekeeper.core.database.pg.utils.PgDiffUtils.isSystemSchema(String schema)"
+    },
+    {
+      "name": "isKeyword",
+      "file": "src/main/java/org/pgcodekeeper/core/database/pg/utils/PgKeyword.java",
+      "line": 57,
+      "params": [
+        {
+          "name": "id",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "boolean",
+      "prototype": "org.pgcodekeeper.core.database.pg.utils.PgKeyword.isKeyword(String id)"
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "isValidIdChar",
+      "file": "src/main/java/org/pgcodekeeper/core/database/pg/utils/PgDiffUtils.java",
+      "line": 73,
+      "reason": "overloaded: one name, several signatures"
+    },
+    {
+      "name": "getKeywords",
+      "file": "src/main/java/org/pgcodekeeper/core/database/pg/utils/PgKeyword.java",
+      "line": 43,
+      "reason": "uses the class `KeywordCategory`"
+    }
+  ],
+  "end_state": "scaffold"
+}
