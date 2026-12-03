@@ -8,12 +8,27 @@ description = "PostgreSQL schema-as-code: projects, compare and migration script
 [dependencies]
 pg_query = "18.1"
 serde_json = { version = "1", features = ["preserve_order"] }
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive", "env"], optional = true }
 tokio = { version = "1", features = ["rt", "net", "time"] }
+serde = { version = "1", features = ["derive"] }
+axum = { version = "0.8", optional = true }
+rust-embed = { version = "8.14", optional = true }
+mime_guess = { version = "2", optional = true }
+getrandom = { version = "0.4", optional = true }
 tokio-postgres = "0.7"
 tokio-postgres-rustls = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
+
+[features]
+default = ["cli"]
+# `tuskwright serve`: the UI in a browser
+server = ["dep:axum", "dep:rust-embed", "dep:mime_guess", "dep:getrandom", "tokio/rt-multi-thread", "tokio/macros"]
+# the `tuskwright` binary
+cli = ["server", "dep:clap"]
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -21,3 +36,4 @@ unsafe_code = "forbid"
 [[bin]]
 name = "tuskwright"
 path = "src/main.rs"
+required-features = ["cli"]

@@ -16,6 +16,9 @@ pub mod pgutils;
 pub mod project;
 pub mod resolver;
 pub mod script;
+#[cfg(feature = "server")]
+pub mod server;
+pub mod session;
 pub mod settings;
 
 pub use settings::{PgVersion, Settings};

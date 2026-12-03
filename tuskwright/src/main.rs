@@ -55,6 +55,17 @@ enum Cmd {
         #[arg(long)]
         db: String,
     },
+    /// Open the Tuskwright UI in a browser: serves it on this machine.
+    Serve {
+        /// Address to listen on. Anything but loopback lets other machines in.
+        #[arg(long, default_value = "127.0.0.1")]
+        host: std::net::IpAddr,
+        #[arg(long, default_value_t = 7070)]
+        port: u16,
+        /// Fixed access token (default: a new random one each run).
+        #[arg(long, env = "TUSKWRIGHT_TOKEN")]
+        token: Option<String>,
+    },
     /// List the data-losing statements in a script; exits 1 when there are any.
     CheckDanger {
         script: PathBuf,
@@ -193,6 +204,10 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             let sql = std::fs::read_to_string(&script)
                 .map_err(|e| format!("{}: {e}", script.display()))?;
             live::run_sql(&db, &sql).map_err(|e| e.to_string())?;
+        }
+        Cmd::Serve { host, port, token } => {
+            tuskwright::server::serve(std::net::SocketAddr::new(host, port), token)
+                .map_err(|e| e.to_string())?;
         }
         Cmd::CheckDanger { script, allow } => {
             let sql = std::fs::read_to_string(&script)

@@ -91,6 +91,12 @@ Context: pgCodeKeeper reads live databases with about 5.5k lines of catalog quer
 Decision: `live::load` runs `pg_dump --schema-only` (or `TUSKWRIGHT_PG_DUMP`) and feeds its output to the dump loader. Scripts run through tokio-postgres with rustls (ring), as ADR-008 says. A port of the catalog readers stays on the map as a later unit, recorded against test servers.
 Consequences: Comparing against a live database needs `pg_dump` installed. It is checked end to end against PostgreSQL 16 (`apply` → `export` → edit → `deploy` → empty `diff`, and the danger guard).
 
+## ADR-017: One UI, two shells: desktop (Tauri) and web (`tuskwright serve`)
+Status: accepted (2026-12-03), at the user's request ("Do both. Web and desktop")
+Context: The user wants a lightweight desktop app and a web interface started from the CLI.
+Decision: The compare session lives in the library (`session.rs`). The Tauri app calls it through commands; the CLI's `serve` subcommand (feature `server`, on by default through `cli`) exposes the same calls as `POST /api/<command>` with axum and serves the Svelte build embedded by rust-embed, so the web UI ships in one binary. `api.ts` picks the transport at runtime. The server binds to 127.0.0.1 by default and checks a per-run random token (or `TUSKWRIGHT_TOKEN`) on every API call, and warns when bound elsewhere. Web mode has no native file pickers (paths are typed) and saves scripts as downloads.
+Consequences: Both shells behave the same and share the session tests. The server holds one session at a time behind a global lock, which fits one user; hosting for many users would need per-client sessions and real authentication.
+
 ## ADR-009: Windows first; check in after each wave
 Status: accepted (2026-12-03)
 Decision: Windows is the first target, with Linux and macOS later through Tauri. Milestone 1 is a `tuskwright` CLI (init, export, diff, check-danger) passing the fixtures. Milestone 2 is the UI. Stop for the user's go-ahead after each wave in MAP.md.

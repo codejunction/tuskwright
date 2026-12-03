@@ -18,7 +18,7 @@ Acceptance: the `it/diff/pg` fixtures byte for byte (ADR-005), plus `it/depcies/
 | 2 | Live databases: read via `pg_dump` (ADR-016), run scripts via tokio-postgres + rustls (ADR-008) | new | **done 2026-12-03**, checked end to end on PostgreSQL 16. Later: port `pg/jdbc` catalog readers, recorded against test servers |
 | 3 | `pg/formatter/`, `base/formatter/` | rewrite on pg_query tokens, held to `pg/formatter` fixtures | open |
 | 4 | CLI `tuskwright` (diff, export, init, deploy, apply, check-danger) + project format (ADR-007) | new, mirrors `PgCodeKeeperApi` | **done 2026-12-03**. Project round trip 635/635 lossless (6 inputs lossy in the original too, listed in `tests/project.rs`) |
-| 5 | Tauri 2 + Svelte UI (ADR-006) | new | open |
+| 5 | Tauri 2 + Svelte UI (ADR-006), also served by `tuskwright serve` (ADR-017) | new | **done 2026-12-03**. Desktop and web share `session.rs` |
 
 Out of scope: `database/ms/**`, `database/ch/**` (ADR-002); the Eclipse UI repo (ADR-006).
 
