@@ -54,6 +54,16 @@ The UI is built around a **database project**, a folder with one SQL file per ob
   in the project under `.tuskwright/deployments/`.
 - **Pull** compares the target with the project and writes the database's changes into the
   project files.
+- **New object** has templates for tables, views, materialized views, functions, trigger functions,
+  procedures, aggregates, sequences, enum and composite types, domains, collations, extensions and
+  foreign servers, and adds indexes, constraints, triggers and policies to a table's file.
+- **Database** browses the target database's objects (as the files they would be in a project),
+  shows their definitions and the first rows of a table, and runs queries: Ctrl+Enter or F5 runs the
+  selection or the whole editor, each statement gets its own result grid, and results export to CSV.
+- **Source control** shows the project's git changes (with a diff against the last commit), commits,
+  pulls and pushes, and lists the commit history.
+- **History** keeps every query you ran (on this computer) and every script you deployed (in the
+  project): the migration history of each target.
 - **Compare schemas** (from the home screen) compares any two databases, projects or dumps.
 
 Target databases are remembered per project on the local machine only, never in the project.

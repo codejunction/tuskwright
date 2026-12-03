@@ -14,7 +14,7 @@ use std::{fs, io};
 pub const MARKER: &str = ".pgcodekeeper";
 pub const ALT_DIRS_FILE: &str = "structure.properties";
 pub const EXPORT_VERSION: &str = "0.6.0";
-const GROUP_DELIMITER: &str =
+pub const GROUP_DELIMITER: &str =
     "\n\n--------------------------------------------------------------------------------\n\n";
 
 /// `DirRule`: which directory a kind of object goes to.
@@ -257,28 +257,8 @@ fn export_rank(st: St) -> u8 {
     }
 }
 
-/// `exportFull`: writes every object of `db` under `out` (which must not hold object folders).
-pub fn export(db: &Db, out: &Path) -> io::Result<Vec<PathBuf>> {
-    let dirs = WorkDirs::for_project(out);
-    if out.exists() {
-        if !out.is_dir() {
-            return Err(io::Error::other(format!(
-                "{} is not a directory",
-                out.display()
-            )));
-        }
-        for r in &dirs.rules {
-            let first = r.dir.split('/').next().unwrap_or(&r.dir);
-            if out.join(first).exists() {
-                return Err(io::Error::other(format!(
-                    "{} already contains a {first} folder",
-                    out.display()
-                )));
-            }
-        }
-    } else {
-        fs::create_dir_all(out)?;
-    }
+/// The text of every project file `db` makes, by path under `out` (the order `export` writes).
+pub fn file_texts(db: &Db, dirs: &WorkDirs, out: &Path) -> Vec<(PathBuf, String)> {
     let mut sts: Vec<St> = db.st(0).descendants();
     sts.sort_by(|a, b| {
         export_rank(*a)
@@ -302,6 +282,32 @@ pub fn export(db: &Db, out: &Path) -> io::Result<Vec<PathBuf>> {
             None => files.push((path, sql)),
         }
     }
+    files
+}
+
+/// `exportFull`: writes every object of `db` under `out` (which must not hold object folders).
+pub fn export(db: &Db, out: &Path) -> io::Result<Vec<PathBuf>> {
+    let dirs = WorkDirs::for_project(out);
+    if out.exists() {
+        if !out.is_dir() {
+            return Err(io::Error::other(format!(
+                "{} is not a directory",
+                out.display()
+            )));
+        }
+        for r in &dirs.rules {
+            let first = r.dir.split('/').next().unwrap_or(&r.dir);
+            if out.join(first).exists() {
+                return Err(io::Error::other(format!(
+                    "{} already contains a {first} folder",
+                    out.display()
+                )));
+            }
+        }
+    } else {
+        fs::create_dir_all(out)?;
+    }
+    let files = file_texts(db, &dirs, out);
     let mut written = Vec::new();
     for (path, text) in files {
         if let Some(parent) = path.parent() {

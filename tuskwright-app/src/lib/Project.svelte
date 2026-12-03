@@ -1,11 +1,14 @@
 <script lang="ts">
   // The project workspace: explorer of object files, editor tabs, build, publish to a target
-  // database, pull changes from it, and the deployment history.
+  // database and pull changes from it; the live target database (objects, queries); source
+  // control; and the history of queries and deployments.
   import { onMount } from 'svelte';
-  import { SvelteSet } from 'svelte/reactivity';
-  import { project, type Build, type ProjectFile } from './api';
-  import { sqlEditor, sqlView } from './cm';
-  import { load, store, baseName, mask, isUrl } from './prefs';
+  import { project, db, git, type Build, type Commit, type DbObject } from './api';
+  import { sqlEditor, sqlView, mergeView } from './cm';
+  import { load, store, baseName, mask, isUrl, queryHistory, clearQueryHistory, type QueryEntry } from './prefs';
+  import ObjectTree from './ObjectTree.svelte';
+  import QueryPane from './QueryPane.svelte';
+  import GitPanel from './GitPanel.svelte';
   import { toast, fail } from './toast.svelte';
   import Changes from './Changes.svelte';
   import Modal from './Modal.svelte';
@@ -17,12 +20,16 @@
   type Tab =
     | { id: string; type: 'file'; path: string; title: string; text: string; saved: string }
     | { id: string; type: 'changes'; mode: 'publish' | 'pull'; target: Target; title: string }
-    | { id: string; type: 'history'; path: string; title: string; text: string };
+    | { id: string; type: 'history'; path: string; title: string; text: string }
+    | { id: string; type: 'query'; title: string; target: Target; sql: string; autorun: boolean }
+    | { id: string; type: 'definition'; title: string; path: string; text: string; target: Target }
+    | { id: string; type: 'diff'; title: string; path: string; head: string; work: string }
+    | { id: string; type: 'commit'; title: string; text: string };
 
   const name = $derived(baseName(dir));
 
   // ---------------------------------------------------------------- files
-  let files = $state<ProjectFile[]>([]);
+  let files = $state<import('./api').ProjectFile[]>([]);
   let deployments = $state<string[]>([]);
 
   async function refresh() {
@@ -34,45 +41,7 @@
   }
   onMount(refresh);
 
-  const kindOrder = ['TABLE', 'VIEW', 'FUNCTION', 'PROCEDURE', 'SEQUENCE', 'TYPE', 'DOMAIN'];
-  const kindRank = (k: string) => (kindOrder.includes(k) ? kindOrder.indexOf(k) : 99);
-  const kindLabel = (k: string) => {
-    const l = k.toLowerCase().replace(/_/g, ' ');
-    return l.charAt(0).toUpperCase() + l.slice(1) + (l.endsWith('s') ? 'es' : 's');
-  };
-
-  let filter = $state('');
-  const collapsed = new SvelteSet<string>();
-
-  const tree = $derived.by(() => {
-    const q = filter.trim().toLowerCase();
-    const schemas = new Map<string, { file?: ProjectFile; kinds: Map<string, ProjectFile[]> }>();
-    const top = new Map<string, ProjectFile[]>();
-    const add = (m: Map<string, ProjectFile[]>, k: string, f: ProjectFile) => {
-      if (!m.has(k)) m.set(k, []);
-      m.get(k)!.push(f);
-    };
-    for (const f of files) {
-      if (q && !f.name.toLowerCase().includes(q) && !(f.schema ?? '').toLowerCase().includes(q)) continue;
-      if (f.schema) {
-        if (!schemas.has(f.schema)) schemas.set(f.schema, { kinds: new Map() });
-        const s = schemas.get(f.schema)!;
-        if (f.kind === 'SCHEMA') s.file = f;
-        else add(s.kinds, f.kind, f);
-      } else add(top, f.kind, f);
-    }
-    const sortKinds = (m: Map<string, ProjectFile[]>) =>
-      [...m].sort(([a], [b]) => kindRank(a) - kindRank(b) || a.localeCompare(b));
-    return {
-      schemas: [...schemas].sort(([a], [b]) => a.localeCompare(b)).map(([s, v]) => ({ schema: s, file: v.file, kinds: sortKinds(v.kinds) })),
-      top: sortKinds(top)
-    };
-  });
   const schemaNames = $derived([...new Set(files.map((f) => f.schema).filter((s): s is string => !!s))].sort());
-
-  function toggleNode(key: string) {
-    collapsed.has(key) ? collapsed.delete(key) : collapsed.add(key);
-  }
 
   // ---------------------------------------------------------------- tabs
   let tabs = $state<Tab[]>([]);
@@ -128,6 +97,7 @@
       const text = t.text;
       await project.write(dir, t.path, text);
       t.saved = text;
+      gitStamp++;
     } catch (e) {
       fail(e);
     }
@@ -140,6 +110,7 @@
   /** After the project changed on disk: re-list files and reload open tabs without edits. */
   async function reloadFromDisk() {
     await refresh();
+    gitStamp++;
     for (const t of tabs) {
       if (t.type !== 'file' || dirty(t)) continue;
       try {
@@ -236,6 +207,7 @@
     try {
       await project.recordDeployment(dir, stamp, t.name, header + sql);
       deployments = await project.deployments(dir);
+      gitStamp++;
     } catch (e) {
       fail(e);
     }
@@ -243,7 +215,7 @@
 
   const historyTitle = (p: string) => {
     const f = baseName(p).replace(/\.sql$/, '');
-    const m = f.match(/^(\d{4}-\d{2}-\d{2})T(\d{2})_(\d{2})_\d{2}[^_]*_(.*)$/);
+    const m = f.match(/^(\d{4}-\d{2}-\d{2})T(\d{2})_(\d{2})_\d{2}(?:_\d+)?Z?_(.*)$/);
     return m ? `${m[1]} ${m[2]}:${m[3]} → ${m[4]}` : f;
   };
 
@@ -252,19 +224,32 @@
   let newKind = $state('TABLE');
   let newSchema = $state('public');
   let newObjName = $state('');
+  let newOn = $state('');
+  const objectKinds = [
+    'SCHEMA', 'TABLE', 'VIEW', 'MATERIALIZED VIEW', 'FUNCTION', 'TRIGGER FUNCTION', 'PROCEDURE', 'AGGREGATE',
+    'SEQUENCE', 'ENUM TYPE', 'COMPOSITE TYPE', 'DOMAIN', 'COLLATION', 'EXTENSION', 'SERVER'
+  ];
+  const childKinds = ['INDEX', 'CONSTRAINT', 'TRIGGER', 'POLICY'];
+  const relations = $derived(files.filter((f) => f.kind === 'TABLE' || f.kind === 'VIEW'));
+  const isChild = $derived(childKinds.includes(newKind));
+  const needsSchema = $derived(!isChild && newKind !== 'SCHEMA' && newKind !== 'SERVER');
+  const sentence = (k: string) => k.charAt(0) + k.slice(1).toLowerCase();
 
   function startAdd(kind = 'TABLE', schema = schemaNames[0] ?? 'public') {
     newKind = kind;
     newSchema = schema;
+    const cur = tabs.find((t) => t.id === active);
+    newOn = cur?.type === 'file' && relations.some((r) => r.path === cur.path) ? cur.path : (relations[0]?.path ?? '');
     newObjName = '';
     adding = true;
   }
 
   async function addObject() {
     try {
-      const path = await project.newObject(dir, newKind, newSchema.trim(), newObjName.trim());
+      await saveAll();
+      const path = await project.newObject(dir, newKind, newSchema.trim(), newObjName.trim(), isChild ? newOn : '');
       adding = false;
-      await refresh();
+      await reloadFromDisk();
       await openFile(path);
     } catch (e) {
       fail(e);
@@ -281,11 +266,101 @@
       if (!tabs.some((t) => t.id === active)) active = tabs[0]?.id ?? null;
       deleting = null;
       await refresh();
+      gitStamp++;
       toast(`Deleted ${path}`);
     } catch (e) {
       fail(e);
     }
   }
+
+  // ---------------------------------------------------------------- side bar
+  type Activity = 'explorer' | 'database' | 'git' | 'history';
+  let activity = $state<Activity>(load<Activity>('tw.activity', 'explorer'));
+  $effect(() => store('tw.activity', activity));
+  let gitStamp = $state(0);
+
+  // ---------------------------------------------------------------- live database
+  let dbObjects = $state<DbObject[]>([]);
+  let dbOf = $state('');
+  let dbLoading = $state(false);
+  let dbError = $state('');
+
+  async function loadDb() {
+    if (!target) return;
+    const url = target.url;
+    dbLoading = true;
+    dbError = '';
+    try {
+      dbObjects = await db.objects(url);
+      dbOf = url;
+    } catch (e) {
+      dbError = e instanceof Error ? e.message : String(e);
+      dbObjects = [];
+      dbOf = url;
+    } finally {
+      dbLoading = false;
+    }
+  }
+  $effect(() => {
+    if (activity === 'database' && target && dbOf !== target.url && !dbLoading) loadDb();
+  });
+
+  const qident = (s: string) => (/^[a-z_][a-z0-9_]*$/.test(s) ? s : `"${s.replace(/"/g, '""')}"`);
+  let queryN = 0;
+  function newQuery(sql = '', autorun = false, t: Target | undefined = target) {
+    if (!t) return manage((x) => newQuery(sql, autorun, x));
+    const id = `q:${++queryN}`;
+    tabs.push({ id, type: 'query', title: `Query ${queryN} · ${t.name}`, target: t, sql, autorun });
+    active = id;
+  }
+  function selectTop(o: DbObject) {
+    newQuery(`SELECT *\nFROM ${qident(o.schema ?? '')}.${qident(o.name)}\nLIMIT 100;`, true);
+  }
+  function openDefinition(o: DbObject) {
+    if (!target) return;
+    const id = `d:${target.url}:${o.path}`;
+    if (!tabs.some((t) => t.id === id)) tabs.push({ id, type: 'definition', title: `${o.name} · ${target.name}`, path: o.path, text: o.sql, target });
+    active = id;
+  }
+
+  // ---------------------------------------------------------------- source control
+  async function openDiff(path: string, status: string) {
+    const id = 'g:' + path;
+    try {
+      const [head, work] = await Promise.all([
+        status === '?' || status === 'A' ? Promise.resolve('') : git.head(dir, path),
+        status === 'D' ? Promise.resolve('') : project.read(dir, path)
+      ]);
+      tabs = tabs.filter((t) => t.id !== id);
+      tabs.push({ id, type: 'diff', title: `${baseName(path)} (changes)`, path, head, work });
+      active = id;
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function openCommit(c: Commit) {
+    const id = 'x:' + c.hash;
+    if (!tabs.some((t) => t.id === id)) {
+      try {
+        tabs.push({ id, type: 'commit', title: `${c.hash.slice(0, 7)} ${c.subject}`, text: await git.show(dir, c.hash) });
+      } catch (e) {
+        return fail(e);
+      }
+    }
+    active = id;
+  }
+
+  // ---------------------------------------------------------------- query history
+  let queries = $state<QueryEntry[]>(queryHistory());
+  onMount(() => {
+    const on = () => (queries = queryHistory());
+    addEventListener('tw-query-history', on);
+    return () => removeEventListener('tw-query-history', on);
+  });
+  function rerun(q: QueryEntry) {
+    newQuery(q.sql, false, targets.find((t) => t.name === q.target) ?? target);
+  }
+  const ago = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
 
   function leave() {
     if (anyDirty && !confirm('Close the project and discard unsaved changes?')) return;
@@ -345,78 +420,78 @@
   </header>
 
   <div class="body">
-    <aside class="explorer">
-      <input class="search" placeholder="Filter objects" bind:value={filter} aria-label="Filter objects" />
-      <div class="tree" role="tree" aria-label="Project objects">
-        {#each tree.schemas as s (s.schema)}
-          {@const key = 's:' + s.schema}
-          <div class="node schema" role="treeitem" aria-selected="false" aria-expanded={!collapsed.has(key)}>
-            <button class="twisty" aria-label="Toggle {s.schema}" onclick={() => toggleNode(key)}>
-              <svg viewBox="0 0 16 16" class:closed={collapsed.has(key)}><path d="M4 6l4 4 4-4" /></svg>
-            </button>
-            <button class="label" onclick={() => (s.file ? openFile(s.file.path) : toggleNode(key))}>
-              <span class="ico schema-ico"></span>{s.schema}
-            </button>
-            <button class="add" title="New object in {s.schema}" aria-label="New object in {s.schema}" onclick={() => startAdd('TABLE', s.schema)}>+</button>
-          </div>
-          {#if !collapsed.has(key) || filter}
-            {#each s.kinds as [kind, list] (kind)}
-              {@const kkey = `k:${s.schema}/${kind}`}
-              <div class="node kind" role="treeitem" aria-selected="false" aria-expanded={!collapsed.has(kkey)}>
-                <button class="twisty" aria-label="Toggle {kindLabel(kind)}" onclick={() => toggleNode(kkey)}>
-                  <svg viewBox="0 0 16 16" class:closed={collapsed.has(kkey)}><path d="M4 6l4 4 4-4" /></svg>
-                </button>
-                <button class="label" onclick={() => toggleNode(kkey)}>{kindLabel(kind)} <em>{list.length}</em></button>
-              </div>
-              {#if !collapsed.has(kkey) || filter}
-                {#each list as f (f.path)}
-                  <button class="node file" class:on={active === 'f:' + f.path} onclick={() => openFile(f.path)} title={f.path}>
-                    <span class="ico k-{kind.toLowerCase()}"></span>{f.name}
-                  </button>
-                {/each}
-              {/if}
-            {/each}
+    <nav class="activity" aria-label="Views">
+      {#each [['explorer', 'Project', 'M3 4.5h6l1.5 2H21v13H3z'], ['database', 'Database', 'M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3'], ['git', 'Source control', 'M7 5.5a2 2 0 1 0 0-.1zM7 20.5a2 2 0 1 0 0-.1zM17 8.5a2 2 0 1 0 0-.1zM7 7.5v11M17 10.5c0 3.5-4 4-10 6.5'], ['history', 'History', 'M12 7v5l3 2M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5M3.5 4v4.5H8']] as [id, label, d] (id)}
+        <button class:on={activity === id} title={label} aria-label={label} aria-pressed={activity === id} onclick={() => (activity = id as Activity)}>
+          <svg viewBox="0 0 24 24"><path {d} /></svg>
+        </button>
+      {/each}
+    </nav>
+    <aside class="side">
+      {#if activity === 'explorer'}
+        <div class="side-head"><span>Project</span><div class="grow"></div><button class="btn ghost tiny" onclick={() => startAdd()} title="New object">+ New</button></div>
+        <ObjectTree {files} active={current?.type === 'file' ? current.path : null} onopen={(f) => openFile(f.path)} onadd={(s) => startAdd('TABLE', s)} label="Project objects">
+          {#snippet empty()}
+            <div class="empty">
+              <p>No objects yet.</p>
+              <button class="btn" onclick={() => startAdd('SCHEMA', '')}>Add a schema</button>
+            </div>
+          {/snippet}
+        </ObjectTree>
+      {:else if activity === 'database'}
+        <div class="side-head">
+          <span>Database</span>
+          <div class="grow"></div>
+          {#if target}
+            <button class="btn ghost tiny" onclick={() => newQuery()} title="New query on {target.name}">New query</button>
+            <button class="btn ghost tiny" onclick={loadDb} disabled={dbLoading} title="Read the database again" aria-label="Refresh">↻</button>
           {/if}
-        {/each}
-        {#each tree.top as [kind, list] (kind)}
-          {@const kkey = 't:' + kind}
-          <div class="node schema" role="treeitem" aria-selected="false" aria-expanded={!collapsed.has(kkey)}>
-            <button class="twisty" aria-label="Toggle {kindLabel(kind)}" onclick={() => toggleNode(kkey)}>
-              <svg viewBox="0 0 16 16" class:closed={collapsed.has(kkey)}><path d="M4 6l4 4 4-4" /></svg>
-            </button>
-            <button class="label" onclick={() => toggleNode(kkey)}>{kindLabel(kind)} <em>{list.length}</em></button>
-          </div>
-          {#if !collapsed.has(kkey) || filter}
-            {#each list as f (f.path)}
-              <button class="node file top" class:on={active === 'f:' + f.path} onclick={() => openFile(f.path)} title={f.path}>
-                <span class="ico"></span>{f.name}
-              </button>
-            {/each}
-          {/if}
-        {/each}
-        {#if !files.length}
-          <div class="empty">
-            <p>No objects yet.</p>
-            <button class="btn" onclick={() => startAdd('SCHEMA', '')}>Add a schema</button>
-          </div>
-        {/if}
-      </div>
-
-      <div class="history">
-        <div class="section-head">
-          <span>Deployments</span>
-          <em>{deployments.length}</em>
         </div>
+        {#if !target}
+          <div class="empty"><p>Add a target database to browse it and run queries.</p><button class="btn" onclick={() => manage()}>Add a target</button></div>
+        {:else}
+          <div class="live"><span class="dot-live" class:bad={!!dbError}></span>{target.name} <span>{mask(target.url)}</span></div>
+          {#if dbLoading}
+            <p class="hint"><span class="spinner"></span> Reading the schema…</p>
+          {:else if dbError}
+            <p class="hint err-text">{dbError}</p>
+          {:else}
+            <ObjectTree files={dbObjects} active={current?.type === 'definition' ? current.path : null} onopen={openDefinition} label="Database objects">
+              {#snippet actions(o)}
+                {#if o.kind === 'TABLE' || o.kind === 'VIEW'}
+                  <button class="act" title="Select the first 100 rows" onclick={() => selectTop(o)}>Top 100</button>
+                {/if}
+              {/snippet}
+              {#snippet empty()}<p class="hint">The database has no objects.</p>{/snippet}
+            </ObjectTree>
+          {/if}
+        {/if}
+      {:else if activity === 'git'}
+        <div class="side-head"><span>Source control</span></div>
+        <GitPanel {dir} stamp={gitStamp} beforecommit={saveAll} ondiff={openDiff} oncommit={openCommit} />
+      {:else}
+        <div class="side-head"><span>Queries</span><em>{queries.length}</em><div class="grow"></div>{#if queries.length}<button class="btn ghost tiny" onclick={clearQueryHistory}>Clear</button>{/if}</div>
         <div class="history-list">
-          {#each deployments as d (d)}
-            <button class="node file top" class:on={active === 'h:' + d} onclick={() => openHistory(d)} title={d}>
-              <span class="ico k-history"></span>{historyTitle(d)}
+          {#each queries as q (q.at)}
+            <button class="hrow" onclick={() => rerun(q)} title={q.sql}>
+              <span class="sql">{q.sql.replace(/\s+/g, ' ').slice(0, 120)}</span>
+              <span class="meta"><b class:bad={!q.ok}>{q.ok ? '✓' : '✕'}</b> {q.target} · {ago(q.at)} · {q.millis} ms</span>
             </button>
           {:else}
-            <p class="hint">Scripts you publish are kept here, in <code>.tuskwright/deployments</code>.</p>
+            <p class="hint">Queries you run are kept here, on this computer.</p>
           {/each}
         </div>
-      </div>
+        <div class="side-head"><span>Deployments</span><em>{deployments.length}</em></div>
+        <div class="history-list">
+          {#each deployments as d (d)}
+            <button class="hrow" class:on={active === 'h:' + d} onclick={() => openHistory(d)} title={d}>
+              <span class="sql">{historyTitle(d)}</span>
+            </button>
+          {:else}
+            <p class="hint">Every script you publish is kept in the project, in <code>.tuskwright/deployments</code>: the migration history of each target.</p>
+          {/each}
+        </div>
+      {/if}
     </aside>
 
     <section class="main">
@@ -424,7 +499,7 @@
         <div class="tabstrip" role="tablist">
           {#each tabs as t (t.id)}
             <div class="tab" class:on={active === t.id} class:changes={t.type === 'changes'} role="tab" aria-selected={active === t.id}>
-              <button class="tab-label" onclick={() => (active = t.id)} title={t.type === 'changes' ? t.title : t.path}>{t.title}</button>
+              <button class="tab-label" onclick={() => (active = t.id)} title={'path' in t ? t.path : t.title}>{t.title}</button>
               <button class="tab-x" class:dirty={dirty(t)} aria-label="Close {t.title}" onclick={() => close(t.id)}>
                 <span class="dot"></span><span class="x">×</span>
               </button>
@@ -442,6 +517,7 @@
               <li><kbd class="kbd">Build</kbd> checks every file and the whole project.</li>
               <li><kbd class="kbd">Publish</kbd> compares the project with the target database and deploys the differences you select.</li>
               <li><kbd class="kbd">Pull</kbd> brings changes made in the database back into the project files.</li>
+              <li><strong>Database</strong> (left bar) browses the target database and runs queries; <strong>Source control</strong> commits the project with git; <strong>History</strong> keeps your queries and every deployment.</li>
             </ul>
           </div>
         {:else if current.type === 'file'}
@@ -460,6 +536,30 @@
           </div>
         {:else if current.type === 'history'}
           <div class="file-bar"><span class="path">{current.path}</span><div class="grow"></div><span class="muted small">Read only</span></div>
+          <div class="editor"><div class="fill" use:sqlView={current.text}></div></div>
+        {:else if current.type === 'query'}
+          {@const t = current}
+          {#key t.id}
+            <QueryPane url={t.target.url} target={t.target.name} bind:sql={t.sql} autorun={t.autorun} />
+          {/key}
+        {:else if current.type === 'definition'}
+          {@const t = current}
+          <div class="file-bar">
+            <span class="path">{t.target.name} · {t.path}</span>
+            <div class="grow"></div>
+            {#if files.some((f) => f.path === t.path)}
+              <button class="btn ghost" onclick={() => openFile(t.path)}>Open project file</button>
+            {:else}
+              <span class="muted small">Not in the project</span>
+            {/if}
+            <button class="btn" onclick={() => newQuery(t.text)}>Edit as query</button>
+          </div>
+          <div class="editor"><div class="fill" use:sqlView={t.text}></div></div>
+        {:else if current.type === 'diff'}
+          {@const t = current}
+          <div class="file-bar"><span class="path">{t.path}</span><div class="grow"></div><span class="muted small">Last commit ← → working copy</span></div>
+          <div class="editor">{#key t.id}<div class="fill" use:mergeView={{ a: t.head, b: t.work }}></div>{/key}</div>
+        {:else if current.type === 'commit'}
           <div class="editor"><div class="fill" use:sqlView={current.text}></div></div>
         {:else}
           {@const t = current}
@@ -547,12 +647,22 @@
       <label class="plain">
         <span>Type</span>
         <select bind:value={newKind}>
-          {#each ['SCHEMA', 'TABLE', 'VIEW', 'FUNCTION', 'PROCEDURE', 'SEQUENCE', 'TYPE', 'DOMAIN'] as k (k)}
-            <option value={k}>{k.charAt(0) + k.slice(1).toLowerCase()}</option>
-          {/each}
+          <optgroup label="Objects">
+            {#each objectKinds as k (k)}<option value={k}>{sentence(k)}</option>{/each}
+          </optgroup>
+          <optgroup label="On a table or view">
+            {#each childKinds as k (k)}<option value={k}>{sentence(k)}</option>{/each}
+          </optgroup>
         </select>
       </label>
-      {#if newKind !== 'SCHEMA'}
+      {#if isChild}
+        <label class="plain">
+          <span>Table or view</span>
+          <select bind:value={newOn}>
+            {#each relations as r (r.path)}<option value={r.path}>{r.schema}.{r.name}</option>{/each}
+          </select>
+        </label>
+      {:else if needsSchema}
         <label class="plain">
           <span>Schema</span>
           <input bind:value={newSchema} list="schemas" spellcheck="false" />
@@ -564,10 +674,10 @@
       <span>Name</span>
       <input bind:value={newObjName} spellcheck="false" onkeydown={(e) => e.key === 'Enter' && newObjName.trim() && addObject()} />
     </label>
-    <p>Creates the file from a template at its place in the project and opens it.</p>
+    <p>{isChild ? 'Adds the template to the end of the table’s file and opens it.' : 'Creates the file from a template at its place in the project and opens it.'}</p>
     {#snippet foot()}
       <button class="btn" onclick={() => (adding = false)}>Cancel</button>
-      <button class="btn primary" disabled={!newObjName.trim() || (newKind !== 'SCHEMA' && !newSchema.trim())} onclick={addObject}>Create</button>
+      <button class="btn primary" disabled={!newObjName.trim() || (needsSchema && !newSchema.trim()) || (isChild && !newOn)} onclick={addObject}>Create</button>
     {/snippet}
   </Modal>
 {/if}
@@ -595,42 +705,35 @@
   .target select option { background: var(--surface); }
   .link { border: 0; background: none; color: var(--accent); font-size: 12.5px; padding: 0 6px; }
 
-  .body { display: grid; grid-template-columns: minmax(220px, 280px) 1fr; flex: 1; min-height: 0; }
-  .explorer { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-right: 1px solid var(--border); }
-  .search { margin: 10px; height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); outline: 0; }
-  .search:focus { border-color: var(--accent); }
-  .tree { flex: 1; overflow: auto; padding-bottom: 8px; }
-  .node { display: flex; align-items: center; gap: 2px; width: 100%; height: 26px; padding: 0 8px; border: 0; background: none; text-align: left; font-size: 12.5px; }
-  .node:hover { background: var(--hover); }
-  .node .label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; text-align: left; height: 100%; overflow: hidden; white-space: nowrap; }
-  .node.schema .label { font-weight: 600; }
-  .node.kind { padding-left: 22px; color: var(--muted); }
-  .node em { font-style: normal; font-size: 11px; color: var(--faint); }
-  .node.file { padding-left: 54px; gap: 6px; font-family: var(--mono); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 2px solid transparent; }
-  .node.file.top { padding-left: 30px; }
-  .node.file.on { background: var(--accent-soft); border-left-color: var(--accent); }
-  .add { border: 0; background: none; color: var(--muted); width: 20px; height: 20px; border-radius: 4px; opacity: 0; font-size: 15px; line-height: 1; }
-  .node:hover .add, .add:focus-visible { opacity: 1; }
-  .add:hover { background: var(--border); color: var(--text); }
-  .twisty { width: 16px; height: 16px; flex: none; display: grid; place-items: center; border: 0; background: none; padding: 0; color: var(--muted); }
-  .twisty svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; transition: transform 0.12s; }
-  .twisty svg.closed { transform: rotate(-90deg); }
-  .ico { width: 8px; height: 8px; border-radius: 2px; flex: none; background: var(--faint); }
-  .schema-ico { background: var(--accent); }
-  .k-table { background: #3b82f6; }
-  .k-view { background: #8b5cf6; }
-  .k-function, .k-procedure { background: #f59e0b; }
-  .k-sequence { background: #10b981; }
-  .k-type, .k-domain { background: #ec4899; }
-  .k-history { background: var(--added); border-radius: 50%; }
+  .body { display: grid; grid-template-columns: 44px minmax(220px, 300px) 1fr; flex: 1; min-height: 0; }
+  .activity { display: flex; flex-direction: column; gap: 2px; padding: 6px 4px; background: var(--surface-2); border-right: 1px solid var(--border); }
+  .activity button { width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--muted); position: relative; }
+  .activity button:hover { color: var(--text); background: var(--hover); }
+  .activity button.on { color: var(--accent); background: var(--accent-soft); }
+  .activity svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .side { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--surface); border-right: 1px solid var(--border); }
+  .side-head { display: flex; align-items: center; gap: 6px; padding: 8px 8px 4px 12px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); flex: none; }
+  .side-head em { font-style: normal; color: var(--faint); }
+  .tiny { height: 22px; padding: 0 7px; font-size: 11.5px; text-transform: none; letter-spacing: 0; font-weight: 500; }
+  .live { display: flex; align-items: center; gap: 6px; padding: 2px 12px 0; font-size: 12.5px; font-weight: 600; min-width: 0; white-space: nowrap; }
+  .live span:last-child { font: 400 11px var(--mono); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot-live { width: 7px; height: 7px; border-radius: 50%; background: var(--added); flex: none; }
+  .dot-live.bad { background: var(--danger); }
+  .err-text { color: var(--danger) !important; white-space: pre-wrap; font-family: var(--mono); }
   .empty { padding: 24px 16px; color: var(--muted); display: grid; gap: 10px; justify-items: start; }
   .empty p { margin: 0; }
-  .history { border-top: 1px solid var(--border); max-height: 34%; display: flex; flex-direction: column; min-height: 0; }
-  .history-list { overflow: auto; padding-bottom: 8px; }
+  .history-list { overflow: auto; padding-bottom: 8px; flex: 1; min-height: 0; }
+  .hrow { display: grid; gap: 1px; width: 100%; padding: 5px 12px; border: 0; background: none; text-align: left; border-left: 2px solid transparent; }
+  .hrow:hover { background: var(--hover); }
+  .hrow.on { background: var(--accent-soft); border-left-color: var(--accent); }
+  .hrow .sql { font: 12px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hrow .meta { font-size: 11px; color: var(--faint); }
+  .hrow b { color: var(--added); }
+  .hrow b.bad { color: var(--danger); }
+  .hint { margin: 0; padding: 4px 12px 8px; font-size: 12px; color: var(--faint); }
+  .hint code { font: 11px var(--mono); }
   .section-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
   .section-head em { font-style: normal; color: var(--faint); }
-  .hint { margin: 0; padding: 0 12px 8px; font-size: 12px; color: var(--faint); }
-  .hint code { font: 11px var(--mono); }
 
   .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
   .tabstrip { display: flex; overflow-x: auto; background: var(--surface-2); border-bottom: 1px solid var(--border); flex: none; }

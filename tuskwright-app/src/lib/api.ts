@@ -97,12 +97,41 @@ export const project = {
   read: (dir: string, path: string) => ws<{ text: string }>('readFile', { dir, path }).then((r) => r.text),
   write: (dir: string, path: string, text: string) => ws<object>('writeFile', { dir, path, text }),
   remove: (dir: string, path: string) => ws<object>('deleteFile', { dir, path }),
-  newObject: (dir: string, kind: string, schema: string, name: string) =>
-    ws<{ path: string }>('newObject', { dir, kind, schema, name }).then((r) => r.path),
+  /** `on`: the table or view file a child object (index, constraint, trigger, policy) goes into. */
+  newObject: (dir: string, kind: string, schema: string, name: string, on = '') =>
+    ws<{ path: string }>('newObject', { dir, kind, schema, name, path: on }).then((r) => r.path),
   build: (dir: string) => ws<Build>('buildProject', { dir }),
   recordDeployment: (dir: string, stamp: string, target: string, text: string) =>
     ws<{ path: string }>('recordDeployment', { dir, stamp, target, text }).then((r) => r.path),
   deployments: (dir: string) => ws<string[]>('deployments', { dir })
+};
+
+/** A live database object, as the project file it would be. */
+export type DbObject = ProjectFile & { sql: string };
+export type ResultSet = { columns: string[]; rows: (string | null)[][]; count: number; truncated: boolean };
+export type QueryRun = { sets: ResultSet[]; error: string | null; position: number | null; millis: number };
+
+/** The live database view (`tuskwright::dbtools`). */
+export const db = {
+  objects: (url: string) => ws<DbObject[]>('dbObjects', { target: url }),
+  query: (url: string, sql: string) => ws<QueryRun>('runQuery', { target: url, text: sql })
+};
+
+export type GitChange = { path: string; status: string };
+export type GitStatus = { repo: boolean; branch: string; sync: string; changes: GitChange[] };
+export type Commit = { hash: string; author: string; date: string; subject: string };
+
+/** Source control of a project (`tuskwright::git`). */
+const text = (p: Promise<{ text: string }>) => p.then((r) => r.text);
+export const git = {
+  status: (dir: string) => ws<GitStatus>('gitStatus', { dir }),
+  head: (dir: string, path: string) => text(ws('gitHead', { dir, path })),
+  commit: (dir: string, message: string) => text(ws('gitCommit', { dir, text: message })),
+  log: (dir: string, path = '') => ws<Commit[]>('gitLog', { dir, path }),
+  show: (dir: string, hash: string) => text(ws('gitShow', { dir, stamp: hash })),
+  init: (dir: string) => text(ws('gitInit', { dir })),
+  pull: (dir: string) => text(ws('gitPull', { dir })),
+  push: (dir: string) => text(ws('gitPush', { dir }))
 };
 
 /** Native pickers on the desktop; the web UI takes typed paths instead. */
@@ -121,12 +150,13 @@ export async function pick(kind: 'project' | 'dump'): Promise<string | null> {
 export async function saveText(name: string, text: string): Promise<boolean> {
   if (isDesktop) {
     const { save } = await import('@tauri-apps/plugin-dialog');
-    const path = await save({ defaultPath: name, filters: [{ name: 'SQL', extensions: ['sql'] }] });
+    const ext = name.split('.').pop() ?? 'sql';
+    const path = await save({ defaultPath: name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
     if (!path) return false;
     await call('saveText', { path, text });
     return true;
   }
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/sql' }));
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   a.click();
   URL.revokeObjectURL(url);

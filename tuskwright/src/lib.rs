@@ -3,7 +3,9 @@
 
 pub mod convert;
 pub mod danger;
+pub mod dbtools;
 pub mod diff;
+pub mod git;
 pub mod graph;
 pub mod java;
 pub mod kinds;

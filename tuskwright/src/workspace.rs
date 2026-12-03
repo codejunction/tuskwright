@@ -2,6 +2,7 @@
 //! project only, new objects from templates, a build check, and the deployment history kept in
 //! `.tuskwright/deployments/` (the project loader reads only its own folders, so it is ignored).
 
+use crate::model::Kind;
 use crate::{Settings, project};
 use serde::Serialize;
 use std::fs;
@@ -84,7 +85,7 @@ fn walk(at: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-fn describe(path: &str) -> ProjectFile {
+pub fn describe(path: &str) -> ProjectFile {
     let parts: Vec<&str> = path.split('/').collect();
     let stem = |s: &str| s.strip_suffix(".sql").unwrap_or(s).to_owned();
     let (schema, kind, name) = match parts.as_slice() {
@@ -157,49 +158,123 @@ fn quote(id: &str) -> String {
     }
 }
 
-/// Writes a new object from a template at its place in the project; returns its path.
-pub fn new_object(dir: &str, kind: &str, schema: &str, name: &str) -> Result<String, String> {
-    if name.trim().is_empty() || (kind != "SCHEMA" && schema.trim().is_empty()) {
+/// Kinds whose object goes into its table's (or view's) file.
+const CHILD_KINDS: &[&str] = &["INDEX", "CONSTRAINT", "TRIGGER", "POLICY"];
+
+fn template(kind: &str, q: &str, name: &str, schema: &str) -> Option<String> {
+    let n = quote(name);
+    Some(match kind {
+        "SCHEMA" => format!("CREATE SCHEMA {n};\n"),
+        "TABLE" => format!(
+            "CREATE TABLE {q} (\n    id bigint GENERATED ALWAYS AS IDENTITY,\n    CONSTRAINT {} PRIMARY KEY (id)\n);\n",
+            quote(&format!("{name}_pkey"))
+        ),
+        "VIEW" => format!("CREATE VIEW {q} AS\n    SELECT 1 AS id;\n"),
+        "MATERIALIZED VIEW" => format!("CREATE MATERIALIZED VIEW {q} AS\n    SELECT 1 AS id;\n"),
+        "FUNCTION" => format!(
+            "CREATE FUNCTION {q}() RETURNS integer\n    LANGUAGE sql STABLE\n    AS $$ SELECT 1 $$;\n"
+        ),
+        "TRIGGER FUNCTION" => format!(
+            "CREATE FUNCTION {q}() RETURNS trigger\n    LANGUAGE plpgsql\n    AS $$\nBEGIN\n    RETURN NEW;\nEND;\n$$;\n"
+        ),
+        "PROCEDURE" => {
+            format!("CREATE PROCEDURE {q}()\n    LANGUAGE plpgsql\n    AS $$\nBEGIN\nEND;\n$$;\n")
+        }
+        "AGGREGATE" => format!(
+            "CREATE AGGREGATE {q}(integer) (\n    SFUNC = int4pl,\n    STYPE = integer\n);\n"
+        ),
+        "SEQUENCE" => format!("CREATE SEQUENCE {q};\n"),
+        "ENUM TYPE" => format!("CREATE TYPE {q} AS ENUM ('a', 'b');\n"),
+        "COMPOSITE TYPE" => format!("CREATE TYPE {q} AS (\n    id integer\n);\n"),
+        "DOMAIN" => format!("CREATE DOMAIN {q} AS text;\n"),
+        "COLLATION" => format!(
+            "CREATE COLLATION {q} (provider = icu, deterministic = false, locale = 'und-u-ks-level2');\n"
+        ),
+        "EXTENSION" => format!("CREATE EXTENSION {n} SCHEMA {};\n", quote(schema)),
+        "SERVER" => format!(
+            "CREATE SERVER {n} FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'localhost', dbname 'postgres');\n"
+        ),
+        _ => return None,
+    })
+}
+
+/// The SQL a child object adds to table `t`; a trigger also names its trigger function `f`.
+fn child_template(kind: &str, t: &str, name: &str, f: &str) -> Option<String> {
+    let n = quote(name);
+    Some(match kind {
+        "INDEX" => format!("CREATE INDEX {n} ON {t} USING btree (id);"),
+        "CONSTRAINT" => format!("ALTER TABLE {t}\n\tADD CONSTRAINT {n} CHECK (true);"),
+        "TRIGGER" => format!(
+            "CREATE TRIGGER {n} BEFORE INSERT OR UPDATE ON {t} FOR EACH ROW EXECUTE PROCEDURE {f}();"
+        ),
+        "POLICY" => format!("CREATE POLICY {n} ON {t}\n\tUSING (true);"),
+        _ => return None,
+    })
+}
+
+/// Writes a new object from a template at its place in the project (the project's own folder
+/// rules, `structure.properties` included) and returns the path of the file to open. A child
+/// (index, constraint, trigger, policy) is appended to the file of table `on` (a project path);
+/// a trigger also gets a trigger function `<name>_fn` when there is none, and a policy turns on
+/// row level security.
+pub fn new_object(
+    dir: &str,
+    kind: &str,
+    schema: &str,
+    name: &str,
+    on: &str,
+) -> Result<String, String> {
+    let needs_schema = !matches!(kind, "SCHEMA" | "SERVER");
+    if name.trim().is_empty() || (needs_schema && schema.trim().is_empty()) {
         return Err("a name (and a schema) is needed".into());
     }
+    if CHILD_KINDS.contains(&kind) {
+        let parent = describe(on);
+        let (Some(s), true) = (parent.schema.as_deref(), on.ends_with(".sql")) else {
+            return Err(format!("pick the table for the {}", kind.to_lowercase()));
+        };
+        let t = format!("{}.{}", quote(s), quote(&parent.name));
+        let f = format!("{}.{}", quote(s), quote(&format!("{name}_fn")));
+        let mut text = read(dir, on)?.trim_end().to_owned();
+        if kind == "TRIGGER"
+            && !files(dir)?
+                .iter()
+                .any(|x| x.schema.as_deref() == Some(s) && x.name == format!("{name}_fn"))
+        {
+            new_object(dir, "TRIGGER FUNCTION", s, &format!("{name}_fn"), "")?;
+        }
+        if kind == "POLICY" && !text.contains("ENABLE ROW LEVEL SECURITY") {
+            text.push_str(project::GROUP_DELIMITER);
+            text.push_str(&format!("ALTER TABLE {t} ENABLE ROW LEVEL SECURITY;"));
+        }
+        let sql = child_template(kind, &t, name, &f).ok_or("no template")?;
+        text.push_str(project::GROUP_DELIMITER);
+        text.push_str(&sql);
+        text.push('\n');
+        write(dir, on, &text)?;
+        return Ok(on.to_owned());
+    }
     let q = format!("{}.{}", quote(schema), quote(name));
-    let (folder, sql) = match kind {
-        "SCHEMA" => (None, format!("CREATE SCHEMA {};\n", quote(name))),
-        "TABLE" => (
-            Some("TABLE"),
-            format!(
-                "CREATE TABLE {q} (\n    id bigint GENERATED ALWAYS AS IDENTITY,\n    CONSTRAINT {} PRIMARY KEY (id)\n);\n",
-                quote(&format!("{name}_pkey"))
-            ),
-        ),
-        "VIEW" => (
-            Some("VIEW"),
-            format!("CREATE VIEW {q} AS\n    SELECT 1 AS id;\n"),
-        ),
-        "FUNCTION" => (
-            Some("FUNCTION"),
-            format!(
-                "CREATE FUNCTION {q}() RETURNS integer\n    LANGUAGE sql STABLE\n    AS $$ SELECT 1 $$;\n"
-            ),
-        ),
-        "PROCEDURE" => (
-            Some("PROCEDURE"),
-            format!("CREATE PROCEDURE {q}()\n    LANGUAGE plpgsql\n    AS $$\nBEGIN\nEND;\n$$;\n"),
-        ),
-        "SEQUENCE" => (Some("SEQUENCE"), format!("CREATE SEQUENCE {q};\n")),
-        "TYPE" => (
-            Some("TYPE"),
-            format!("CREATE TYPE {q} AS ENUM ('a', 'b');\n"),
-        ),
-        "DOMAIN" => (Some("DOMAIN"), format!("CREATE DOMAIN {q} AS text;\n")),
-        k => return Err(format!("no template for {k}")),
-    };
-    let s = project::valid_filename(schema);
-    let n = project::valid_filename(name);
-    let rel = match folder {
-        None => format!("SCHEMA/{n}/{n}.sql"),
-        Some(f) => format!("SCHEMA/{s}/{f}/{n}.sql"),
-    };
+    let sql = template(kind, &q, name, schema).ok_or_else(|| format!("no template for {kind}"))?;
+    // Load the template to find where the project keeps such an object.
+    let mut probe = String::new();
+    if kind != "SCHEMA" && kind != "SERVER" {
+        probe.push_str(&format!("CREATE SCHEMA {};\n", quote(schema)));
+    }
+    probe.push_str(&sql);
+    let settings = Settings::default();
+    let mut l = crate::loader::Loader::new(&settings, false);
+    l.load_sql(&probe).map_err(|e| e.to_string())?;
+    let db = l.finish();
+    let all = db.st(0).descendants();
+    let st = all
+        .iter()
+        .find(|st| st.kind() != Kind::Schema || kind == "SCHEMA")
+        .ok_or("the template made no object")?;
+    let rel = rel_string(
+        Path::new(""),
+        &project::WorkDirs::for_project(Path::new(dir)).relative_path(*st),
+    );
     let p = inside(Path::new(dir), &rel)?;
     if p.exists() {
         return Err(format!("{rel} already exists"));
@@ -316,8 +391,18 @@ pub fn call(cmd: &str, a: Args) -> Option<Result<serde_json::Value, String>> {
         "deleteFile" => delete(&a.dir, &a.path).map(|_| json!({})),
         "createProject" => create(&a.dir).map(|_| json!({})),
         "newObject" => {
-            new_object(&a.dir, &a.kind, &a.schema, &a.name).map(|p| json!({ "path": p }))
+            new_object(&a.dir, &a.kind, &a.schema, &a.name, &a.path).map(|p| json!({ "path": p }))
         }
+        "dbObjects" => crate::dbtools::objects(&a.target).and_then(|x| v(to_value(x))),
+        "runQuery" => crate::dbtools::query(&a.target, &a.text).and_then(|x| v(to_value(x))),
+        "gitStatus" => crate::git::status(&a.dir).and_then(|x| v(to_value(x))),
+        "gitHead" => crate::git::head_text(&a.dir, &a.path).map(|t| json!({ "text": t })),
+        "gitCommit" => crate::git::commit(&a.dir, &a.text).map(|t| json!({ "text": t })),
+        "gitLog" => crate::git::log(&a.dir, &a.path).and_then(|x| v(to_value(x))),
+        "gitShow" => crate::git::show(&a.dir, &a.stamp).map(|t| json!({ "text": t })),
+        "gitInit" => crate::git::init(&a.dir).map(|t| json!({ "text": t })),
+        "gitPull" => crate::git::pull(&a.dir).map(|t| json!({ "text": t })),
+        "gitPush" => crate::git::push(&a.dir).map(|t| json!({ "text": t })),
         "buildProject" => build(&a.dir).and_then(|b| v(to_value(b))),
         "recordDeployment" => {
             record_deployment(&a.dir, &a.stamp, &a.target, &a.text).map(|p| json!({ "path": p }))
@@ -341,12 +426,32 @@ mod tests {
         assert!(build(dir).unwrap().problems.is_empty());
 
         assert_eq!(
-            new_object(dir, "SCHEMA", "", "app").unwrap(),
+            new_object(dir, "SCHEMA", "", "app", "").unwrap(),
             "SCHEMA/app/app.sql"
         );
-        let t = new_object(dir, "TABLE", "app", "item").unwrap();
+        let t = new_object(dir, "TABLE", "app", "item", "").unwrap();
         assert_eq!(t, "SCHEMA/app/TABLE/item.sql");
-        assert!(new_object(dir, "TABLE", "app", "item").is_err());
+        assert!(new_object(dir, "TABLE", "app", "item", "").is_err());
+        assert_eq!(
+            new_object(dir, "MATERIALIZED VIEW", "app", "totals", "").unwrap(),
+            "SCHEMA/app/VIEW/totals.sql"
+        );
+        assert_eq!(
+            new_object(dir, "EXTENSION", "app", "pg_trgm", "").unwrap(),
+            "EXTENSION/pg_trgm.sql"
+        );
+        for k in ["INDEX", "CONSTRAINT", "TRIGGER", "POLICY"] {
+            assert_eq!(
+                new_object(dir, k, "app", &format!("item_{}", k.to_lowercase()), &t).unwrap(),
+                t
+            );
+        }
+        assert!(
+            read(dir, "SCHEMA/app/FUNCTION/item_trigger_fn.sql")
+                .unwrap()
+                .contains("RETURNS trigger")
+        );
+        assert!(read(dir, &t).unwrap().contains("ENABLE ROW LEVEL SECURITY"));
         let b = build(dir).unwrap();
         assert!(b.problems.is_empty(), "{:?}", b.problems);
         assert!(b.objects >= 3);

@@ -84,10 +84,13 @@ export function mergeView(node: HTMLElement, docs: { a: string; b: string }) {
   return { update: build, destroy: () => view?.destroy() };
 }
 
-/** `use:sqlEditor={{ doc, onchange, onsave }}`: an editable SQL file. Recreate it (`{#key}`) per file. */
+/**
+ * `use:sqlEditor={{ doc, onchange, onsave, onrun }}`: an editable SQL file. Recreate it (`{#key}`) per file.
+ * `onrun` (Ctrl+Enter, F5) gets the selected text, or the whole text when nothing is selected.
+ */
 export function sqlEditor(
   node: HTMLElement,
-  p: { doc: string; onchange: (text: string) => void; onsave: () => void }
+  p: { doc: string; onchange: (text: string) => void; onsave?: () => void; onrun?: (text: string) => void }
 ) {
   let cur = p;
   const view = new EditorView({
@@ -99,11 +102,22 @@ export function sqlEditor(
         sql({ dialect: PostgreSQL }),
         syntaxHighlighting(highlight),
         theme,
-        Prec.highest(keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (cur.onsave(), true) }])),
+        Prec.highest(
+          keymap.of([
+            { key: 'Mod-s', preventDefault: true, run: () => (cur.onsave?.(), true) },
+            ...['Mod-Enter', 'F5'].map((key) => ({ key, preventDefault: true, run: (v: EditorView) => (cur.onrun?.(runText(v)), true) }))
+          ])
+        ),
         EditorView.updateListener.of((u) => u.docChanged && cur.onchange(u.state.doc.toString()))
       ]
     })
   });
   view.focus();
+  (node as HTMLElement & { runText?: () => string }).runText = () => runText(view);
   return { update: (next: typeof p) => (cur = next), destroy: () => view.destroy() };
+}
+
+function runText(v: EditorView) {
+  const s = v.state.selection.main;
+  return s.empty ? v.state.doc.toString() : v.state.sliceDoc(s.from, s.to);
 }

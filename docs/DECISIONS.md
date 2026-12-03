@@ -97,6 +97,16 @@ Context: The user wants a lightweight desktop app and a web interface started fr
 Decision: The compare session lives in the library (`session.rs`). The Tauri app calls it through commands; the CLI's `serve` subcommand (feature `server`, on by default through `cli`) exposes the same calls as `POST /api/<command>` with axum and serves the Svelte build embedded by rust-embed, so the web UI ships in one binary. `api.ts` picks the transport at runtime. The server binds to 127.0.0.1 by default and checks a per-run random token (or `TUSKWRIGHT_TOKEN`) on every API call, and warns when bound elsewhere. Web mode has no native file pickers (paths are typed) and saves scripts as downloads.
 Consequences: Both shells behave the same and share the session tests. The server holds one session at a time behind a global lock, which fits one user; hosting for many users would need per-client sessions and real authentication.
 
+## ADR-019: One-stop workspace: live database, queries, git
+Status: accepted (2026-12-04), at the user's request ("a one stop shop for database project management, git change support as well as live query run features like sql-database-project + ssms")
+Decision: The project workspace gets an activity bar: Project (files), Database, Source control, History.
+- Database objects are read with the same `pg_dump` + loader path as compare and shown as the project files they would be (`dbtools::objects`, `project::file_texts`), so the tree and the definitions match the project's format.
+- Queries run with tokio-postgres's simple query protocol on a new connection per run (`dbtools::query`): text values, one result per statement, at most 2000 rows kept per result. Session state does not carry between runs.
+- Query history is per computer (local storage), not in the project. The migration history is the deployment scripts already recorded in the project (ADR-018), so it travels with git.
+- Git is the user's own `git` command line (`git.rs`), scoped to the project folder (`-- .`), so a project inside a larger repository works and the user's config and credentials apply.
+- New-object templates are placed by loading them and asking the project's folder rules (`structure.properties` included); child objects are appended to the table's file.
+Consequences: everything goes through `workspace::call`, so both shells get it with no shell changes. No DB-side migration table: it would show up as a difference on every compare.
+
 ## ADR-018: Project-first UI (database project and change management)
 Status: accepted (2026-12-03), at the user's request ("db project management and change management as the primary feature just like how sql database projects is in vscode")
 Context: The first UI was a free A/B compare. The user works project-first.

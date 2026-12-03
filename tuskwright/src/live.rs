@@ -16,10 +16,22 @@ fn pg_dump() -> String {
     std::env::var("TUSKWRIGHT_PG_DUMP").unwrap_or_else(|_| "pg_dump".to_owned())
 }
 
+/// A command that opens no console window (the desktop app has none to share).
+pub(crate) fn command(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    c
+}
+
 /// The schema of a live database as `pg_dump --schema-only` writes it, without psql
 /// meta-commands (`\restrict`, `\unrestrict`).
 pub fn dump_schema(url: &str) -> Result<String, Error> {
-    let out = Command::new(pg_dump())
+    let out = command(&pg_dump())
         .args(["--schema-only", "--no-password", "--dbname", url])
         .output()
         .map_err(|e| {
@@ -102,7 +114,7 @@ pub fn load(url: &str, settings: &Settings) -> Result<Db, Error> {
     crate::loader::load(&dump_schema(url)?, settings)
 }
 
-fn tls() -> Result<tokio_postgres_rustls::MakeRustlsConnect, Error> {
+pub(crate) fn tls() -> Result<tokio_postgres_rustls::MakeRustlsConnect, Error> {
     let mut roots = rustls::RootCertStore::empty();
     for cert in rustls_native_certs::load_native_certs().certs {
         let _ = roots.add(cert);
@@ -138,7 +150,7 @@ pub fn run_sql(url: &str, sql: &str) -> Result<(), Error> {
 }
 
 /// A server error with its position and detail, as psql would show it.
-fn describe(e: &tokio_postgres::Error) -> String {
+pub(crate) fn describe(e: &tokio_postgres::Error) -> String {
     match e.as_db_error() {
         Some(d) => {
             let mut s = format!("{}: {}", d.severity(), d.message());

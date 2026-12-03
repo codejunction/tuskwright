@@ -55,3 +55,16 @@ export const mask = (s: string) => s.replace(/^(postgres(?:ql)?:\/\/[^:@/]+):[^@
 export const baseName = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 
 export const isUrl = (s: string) => /^postgres(ql)?:\/\//i.test(s.trim());
+
+/** A query that ran, newest first in `tw.queryHistory` (this computer only). */
+export type QueryEntry = { sql: string; target: string; at: string; ok: boolean; millis: number; rows: number };
+const HISTORY = 'tw.queryHistory';
+export const queryHistory = () => load<QueryEntry[]>(HISTORY, []);
+export function pushQuery(e: QueryEntry) {
+  store(HISTORY, [e, ...queryHistory().filter((x) => !(x.sql === e.sql && x.target === e.target))].slice(0, 300));
+  dispatchEvent(new Event('tw-query-history'));
+}
+export function clearQueryHistory() {
+  store(HISTORY, []);
+  dispatchEvent(new Event('tw-query-history'));
+}
