@@ -97,26 +97,6 @@ fn view_of(stmt: &str) -> Option<((String, String), bool)> {
     Some(((rv.schemaname.clone(), rv.relname.clone()), v.replace))
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn folds_pg_dump_view_placeholders() {
-        let dump = "CREATE SCHEMA s;\nCREATE TABLE s.t (id integer NOT NULL, n integer);\n\
-            CREATE VIEW s.v AS\n SELECT NULL::integer AS id,\n    NULL::bigint AS total;\n\
-            ALTER VIEW s.v OWNER TO postgres;\n\
-            ALTER TABLE ONLY s.t ADD CONSTRAINT t_pkey PRIMARY KEY (id);\n\
-            CREATE OR REPLACE VIEW s.v AS\n SELECT t.id, sum(t.n) AS total FROM s.t GROUP BY t.id;\n";
-        let folded = super::fold_view_placeholders(dump);
-        assert!(!folded.contains("NULL::integer"), "{folded}");
-        assert!(
-            folded.find("sum(t.n)") < folded.find("OWNER TO"),
-            "{folded}"
-        );
-        let db = crate::loader::load(&folded, &crate::Settings::default()).expect("loads");
-        assert!(db.st(0).descendants().iter().any(|s| s.bare_name() == "v"));
-    }
-}
-
 /// Loads a live database's schema into the model.
 pub fn load(url: &str, settings: &Settings) -> Result<Db, Error> {
     crate::loader::load(&dump_schema(url)?, settings)
@@ -171,5 +151,25 @@ fn describe(e: &tokio_postgres::Error) -> String {
             s
         }
         None => e.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn folds_pg_dump_view_placeholders() {
+        let dump = "CREATE SCHEMA s;\nCREATE TABLE s.t (id integer NOT NULL, n integer);\n\
+            CREATE VIEW s.v AS\n SELECT NULL::integer AS id,\n    NULL::bigint AS total;\n\
+            ALTER VIEW s.v OWNER TO postgres;\n\
+            ALTER TABLE ONLY s.t ADD CONSTRAINT t_pkey PRIMARY KEY (id);\n\
+            CREATE OR REPLACE VIEW s.v AS\n SELECT t.id, sum(t.n) AS total FROM s.t GROUP BY t.id;\n";
+        let folded = super::fold_view_placeholders(dump);
+        assert!(!folded.contains("NULL::integer"), "{folded}");
+        assert!(
+            folded.find("sum(t.n)") < folded.find("OWNER TO"),
+            "{folded}"
+        );
+        let db = crate::loader::load(&folded, &crate::Settings::default()).expect("loads");
+        assert!(db.st(0).descendants().iter().any(|s| s.bare_name() == "v"));
     }
 }
