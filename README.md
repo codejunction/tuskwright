@@ -43,10 +43,20 @@ One Svelte UI runs in two shells over the same compare session (`tuskwright::ses
   loopback by default; on another address anyone with the token can read and deploy to the
   databases the server can reach, so put it behind TLS and your own access control.
 
-Pick A (current) and B (desired): a `postgres://` URL, a project folder or a `.sql` dump. The
-UI lists the differences, shows each object side by side and builds the script for the
-selected ones. It deploys to A when A is a database and writes B's objects into A when A is a
-project. Scripts that can lose data need an explicit confirmation.
+The UI is built around a **database project**, a folder with one SQL file per object:
+
+- **Create** a project from an existing database (or a dump), start an empty one, or open an
+  existing pgCodeKeeper project.
+- **Edit** objects in the explorer and editor; *New object* writes a template at the right place.
+- **Build** (Ctrl+Shift+B) checks every file's syntax and loads the whole project.
+- **Publish** compares the project with a target database and deploys the differences you pick.
+  Scripts that can lose data need an explicit confirmation, and every deployed script is kept
+  in the project under `.tuskwright/deployments/`.
+- **Pull** compares the target with the project and writes the database's changes into the
+  project files.
+- **Compare schemas** (from the home screen) compares any two databases, projects or dumps.
+
+Target databases are remembered per project on the local machine only, never in the project.
 
 The web UI is embedded at compile time: run `npm run build` in `tuskwright-app` before
 `cargo build`, or `serve` answers with the API only.

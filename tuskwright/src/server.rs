@@ -105,6 +105,19 @@ async fn run(st: &Shared, cmd: &str, body: Value) -> Result<Value, Response> {
     let bad = |e: String| error(StatusCode::UNPROCESSABLE_ENTITY, e);
     match cmd {
         "info" => Ok(json!({ "mode": "web", "version": env!("CARGO_PKG_VERSION") })),
+        _ if !matches!(
+            cmd,
+            "compare" | "objectSql" | "script" | "deploy" | "updateProject" | "exportProject"
+        ) =>
+        {
+            let args: crate::workspace::Args = parse(body)?;
+            let cmd = cmd.to_owned();
+            tokio::task::spawn_blocking(move || crate::workspace::call(&cmd, args))
+                .await
+                .map_err(|e| bad(e.to_string()))?
+                .ok_or_else(|| error(StatusCode::NOT_FOUND, "no such command"))?
+                .map_err(bad)
+        }
         "compare" => {
             let args: CompareArgs = parse(body)?;
             let started = std::time::Instant::now();

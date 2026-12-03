@@ -20,6 +20,7 @@ pub mod script;
 pub mod server;
 pub mod session;
 pub mod settings;
+pub mod workspace;
 
 pub use settings::{PgVersion, Settings};
 

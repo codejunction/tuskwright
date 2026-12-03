@@ -97,6 +97,12 @@ Context: The user wants a lightweight desktop app and a web interface started fr
 Decision: The compare session lives in the library (`session.rs`). The Tauri app calls it through commands; the CLI's `serve` subcommand (feature `server`, on by default through `cli`) exposes the same calls as `POST /api/<command>` with axum and serves the Svelte build embedded by rust-embed, so the web UI ships in one binary. `api.ts` picks the transport at runtime. The server binds to 127.0.0.1 by default and checks a per-run random token (or `TUSKWRIGHT_TOKEN`) on every API call, and warns when bound elsewhere. Web mode has no native file pickers (paths are typed) and saves scripts as downloads.
 Consequences: Both shells behave the same and share the session tests. The server holds one session at a time behind a global lock, which fits one user; hosting for many users would need per-client sessions and real authentication.
 
+## ADR-018: Project-first UI (database project and change management)
+Status: accepted (2026-12-03), at the user's request ("db project management and change management as the primary feature just like how sql database projects is in vscode")
+Context: The first UI was a free A/B compare. The user works project-first.
+Decision: The UI opens on projects: create (empty or from a database), open, recent. A project workspace has an explorer of object files, editor tabs (CodeMirror, Ctrl+S), New object templates, Build (syntax per file, then the full load), and per-project target databases (stored in local storage, not in the project, because URLs can carry passwords). Publish compares target → project and deploys; Pull compares project → target and writes into the project (`project::update`). Deployed scripts are recorded in `.tuskwright/deployments/` inside the project, which the project loader ignores. The free compare stays as a secondary tool. File access goes through `workspace.rs`, which only touches paths inside a folder holding the project marker and rejects `..` and absolute paths.
+Consequences: Both shells share `workspace::call`. Build reports a syntax error per file without a line number (pg_query's Rust error carries no position) and one load error at a time.
+
 ## ADR-009: Windows first; check in after each wave
 Status: accepted (2026-12-03)
 Decision: Windows is the first target, with Linux and macOS later through Tauri. Milestone 1 is a `tuskwright` CLI (init, export, diff, check-danger) passing the fixtures. Milestone 2 is the UI. Stop for the user's go-ahead after each wave in MAP.md.

@@ -1,8 +1,9 @@
 // CodeMirror 6 as Svelte actions: a read-only SQL view and a side-by-side merge view.
 // Colors come from CSS variables, so both follow the light/dark theme.
 
-import { EditorView, lineNumbers, highlightActiveLineGutter, drawSelection } from '@codemirror/view';
-import { EditorState, type Extension } from '@codemirror/state';
+import { EditorView, lineNumbers, highlightActiveLineGutter, drawSelection, keymap } from '@codemirror/view';
+import { basicSetup } from 'codemirror';
+import { EditorState, Prec, type Extension } from '@codemirror/state';
 import { sql, PostgreSQL } from '@codemirror/lang-sql';
 import { syntaxHighlighting, HighlightStyle, foldGutter } from '@codemirror/language';
 import { MergeView } from '@codemirror/merge';
@@ -30,7 +31,12 @@ const theme = EditorView.theme({
   '.cm-changedText': { background: 'var(--diff-text) !important' },
   '.cm-deletedChunk': { background: 'var(--diff-del) !important' },
   '.cm-mergeSpacer': { background: 'var(--surface-2)' },
-  '.cm-collapsedLines': { background: 'var(--surface-2)', color: 'var(--muted)' }
+  '.cm-collapsedLines': { background: 'var(--surface-2)', color: 'var(--muted)' },
+  '.cm-activeLine': { background: 'color-mix(in srgb, var(--accent) 6%, transparent)' },
+  '.cm-cursor': { borderLeftColor: 'var(--accent)' },
+  '.cm-tooltip': { background: 'var(--surface)', border: '1px solid var(--border)', color: 'var(--text)' },
+  '.cm-panels': { background: 'var(--surface-2)', color: 'var(--text)' },
+  '.cm-searchMatch': { background: 'var(--changed-soft)' }
 });
 
 function base(): Extension[] {
@@ -76,4 +82,28 @@ export function mergeView(node: HTMLElement, docs: { a: string; b: string }) {
   };
   build(docs);
   return { update: build, destroy: () => view?.destroy() };
+}
+
+/** `use:sqlEditor={{ doc, onchange, onsave }}`: an editable SQL file. Recreate it (`{#key}`) per file. */
+export function sqlEditor(
+  node: HTMLElement,
+  p: { doc: string; onchange: (text: string) => void; onsave: () => void }
+) {
+  let cur = p;
+  const view = new EditorView({
+    parent: node,
+    state: EditorState.create({
+      doc: p.doc,
+      extensions: [
+        basicSetup,
+        sql({ dialect: PostgreSQL }),
+        syntaxHighlighting(highlight),
+        theme,
+        Prec.highest(keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (cur.onsave(), true) }])),
+        EditorView.updateListener.of((u) => u.docChanged && cur.onchange(u.state.doc.toString()))
+      ]
+    })
+  });
+  view.focus();
+  return { update: (next: typeof p) => (cur = next), destroy: () => view.destroy() };
 }

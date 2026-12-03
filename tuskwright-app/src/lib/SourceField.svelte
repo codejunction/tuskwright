@@ -45,6 +45,7 @@
       placeholder="postgres://user@host/db, a project folder or a .sql dump"
       aria-label={label}
       onfocus={() => (open = true)}
+      oninput={() => (open = false)}
       onblur={() => setTimeout(() => (open = false), 150)}
       onkeydown={(e) => e.key === 'Enter' && onenter?.()}
     />

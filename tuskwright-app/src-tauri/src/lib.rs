@@ -87,6 +87,19 @@ async fn export_project(source: String, dir: String) -> Result<serde_json::Value
     Ok(serde_json::json!({ "files": files }))
 }
 
+/// Project management calls (`tuskwright::workspace::call`).
+#[tauri::command]
+async fn workspace(
+    cmd: String,
+    args: tuskwright::workspace::Args,
+) -> Result<serde_json::Value, String> {
+    let name = cmd.clone();
+    tauri::async_runtime::spawn_blocking(move || tuskwright::workspace::call(&name, args))
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no such command: {cmd}"))?
+}
+
 #[tauri::command]
 fn save_text(path: String, text: String) -> Result<(), String> {
     std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
@@ -106,7 +119,8 @@ pub fn run() {
             deploy,
             update_project,
             export_project,
-            save_text
+            save_text,
+            workspace
         ])
         .run(tauri::generate_context!())
         .expect("error while running tuskwright");
