@@ -6,6 +6,7 @@
   import { sqlEditor } from './cm';
   import { pushQuery, mask } from './prefs';
   import { fail } from './toast.svelte';
+  import ResultGrid from './ResultGrid.svelte';
 
   let {
     url,
@@ -17,15 +18,19 @@
   let running = $state(false);
   let run = $state<QueryRun | null>(null);
   let ran = '';
+  let runId = '';
+  let stopping = $state(false);
   let setIdx = $state(0);
   let editorEl = $state<HTMLElement & { runText?: () => string }>();
 
   async function execute(text: string) {
     if (!text.trim() || running) return;
     running = true;
+    stopping = false;
     ran = text;
+    runId = Date.now().toString(36) + Math.random().toString(36).slice(2);
     try {
-      run = await db.query(url, text);
+      run = await db.query(url, text, runId);
       setIdx = Math.max(0, run.sets.findLastIndex((s) => s.columns.length) );
       const rows = run.sets.reduce((n, s) => n + s.count, 0);
       pushQuery({ sql: text.trim(), target, at: new Date().toISOString(), ok: !run.error, millis: run.millis, rows });
@@ -33,6 +38,17 @@
       fail(e);
     } finally {
       running = false;
+    }
+  }
+
+  /** Asks the server to cancel the running statement; the run then ends with its error. */
+  async function stop() {
+    stopping = true;
+    try {
+      await db.cancel(runId);
+    } catch (e) {
+      stopping = false;
+      fail(e);
     }
   }
 
@@ -57,9 +73,13 @@
 
 <div class="qp">
   <div class="bar">
-    <button class="btn primary" disabled={running} onclick={() => execute(editorEl?.runText?.() ?? sql)} title="Run the selection, or everything (Ctrl+Enter, F5)">
-      {#if running}<span class="spinner"></span> Running…{:else}▶ Run{/if}
-    </button>
+    {#if running}
+      <button class="btn stop" disabled={stopping} onclick={stop} title="Cancel the running query">
+        <span class="spinner"></span> {stopping ? 'Stopping…' : '■ Stop'}
+      </button>
+    {:else}
+      <button class="btn primary" onclick={() => execute(editorEl?.runText?.() ?? sql)} title="Run the selection, or everything (Ctrl+Enter, F5)">▶ Run</button>
+    {/if}
     <span class="on">on <strong>{target}</strong> <span class="muted">{mask(url)}</span></span>
     <div class="grow"></div>
     {#if run}
@@ -94,18 +114,10 @@
           <div class="grid-bar">
             <span>{set.count} row{set.count === 1 ? '' : 's'}{set.truncated ? ` (first ${set.rows.length} shown)` : ''}</span>
             <div class="grow"></div>
+            <span class="tip">Click a header to sort, drag its edge to resize, click a cell to copy</span>
             <button class="btn ghost" onclick={exportCsv}>Export CSV</button>
           </div>
-          <div class="grid-wrap">
-            <table>
-              <thead><tr><th class="n">#</th>{#each set.columns as c, i (i)}<th>{c}</th>{/each}</tr></thead>
-              <tbody>
-                {#each set.rows as r, i (i)}
-                  <tr><td class="n">{i + 1}</td>{#each r as v, j (j)}<td class:null={v == null} title={v ?? 'NULL'}>{v ?? 'NULL'}</td>{/each}</tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
+          {#key set}<ResultGrid {set} />{/key}
         {:else if !run.error}
           <p class="hint">Statement done{set.count ? ` · ${set.count} row${set.count === 1 ? '' : 's'} affected` : ''}.</p>
         {/if}
@@ -134,12 +146,6 @@
   .error pre { margin: 6px 0 0; font: 12px var(--mono); white-space: pre-wrap; }
   .error p { margin: 6px 0 0; }
   .grid-bar { display: flex; align-items: center; padding: 4px 12px; font-size: 12px; color: var(--muted); flex: none; }
-  .grid-wrap { flex: 1; min-height: 0; overflow: auto; }
-  table { border-collapse: separate; border-spacing: 0; font: 12px var(--mono); }
-  th, td { padding: 4px 10px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
-  th { position: sticky; top: 0; background: var(--surface-2); font-weight: 600; z-index: 1; }
-  .n { color: var(--faint); text-align: right; background: var(--surface); position: sticky; left: 0; }
-  th.n { z-index: 2; }
-  td.null { color: var(--faint); font-style: italic; }
-  tbody tr:hover td { background: var(--hover); }
+  .tip { margin-right: 10px; color: var(--faint); font-size: 11.5px; }
+  .stop { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
 </style>

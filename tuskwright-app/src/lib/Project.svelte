@@ -3,8 +3,8 @@
   // database and pull changes from it; the live target database (objects, queries); source
   // control; and the history of queries and deployments.
   import { onMount } from 'svelte';
-  import { project, db, git, type Build, type Commit, type DbObject } from './api';
-  import { sqlEditor, sqlView, mergeView } from './cm';
+  import { api, project, db, git, type Build, type Commit, type DbObject } from './api';
+  import { sqlEditor, sqlView, mergeView, type EditorEl } from './cm';
   import { load, store, baseName, mask, isUrl, queryHistory, clearQueryHistory, type QueryEntry } from './prefs';
   import ObjectTree from './ObjectTree.svelte';
   import QueryPane from './QueryPane.svelte';
@@ -13,6 +13,7 @@
   import Changes from './Changes.svelte';
   import Modal from './Modal.svelte';
   import SourceField from './SourceField.svelte';
+  import Terminal from './Terminal.svelte';
 
   let { dir, onclose }: { dir: string; onclose: () => void } = $props();
 
@@ -378,6 +379,43 @@
   }
   const ago = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
 
+  // ---------------------------------------------------------------- terminal
+  let canTerminal = $state(false);
+  onMount(() => {
+    api.info().then((i) => (canTerminal = !!i.terminal), () => {});
+  });
+  let terminalOpen = $state(false);
+  let terminalRun = $state(0);
+  let terminalExit = $state('');
+  let terminalHeight = $state(load('tw.termHeight', 240));
+  function toggleTerminal() {
+    if (!canTerminal) return;
+    terminalOpen = !terminalOpen;
+  }
+  function restartTerminal() {
+    terminalExit = '';
+    terminalRun++;
+  }
+  function dragTerminal(e: PointerEvent) {
+    e.preventDefault();
+    const grip = e.currentTarget as HTMLElement;
+    const start = e.clientY;
+    const h0 = terminalHeight;
+    grip.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => (terminalHeight = Math.min(Math.max(100, h0 + start - m.clientY), innerHeight - 160));
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      store('tw.termHeight', terminalHeight);
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+  }
+
+  let fileEl = $state<EditorEl>();
+  /** Bumped to recreate the editor (Revert). */
+  let editorRev = $state(0);
+
   function leave() {
     if (anyDirty && !confirm('Close the project and discard unsaved changes?')) return;
     onclose();
@@ -387,6 +425,9 @@
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'b') {
       e.preventDefault();
       runBuild();
+    } else if (e.ctrlKey && e.key === '`') {
+      e.preventDefault();
+      toggleTerminal();
     }
   }
 </script>
@@ -437,7 +478,7 @@
 
   <div class="body">
     <nav class="activity" aria-label="Views">
-      {#each [['explorer', 'Project', 'M3 4.5h6l1.5 2H21v13H3z'], ['database', 'Database', 'M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3'], ['git', 'Source control', 'M7 5.5a2 2 0 1 0 0-.1zM7 20.5a2 2 0 1 0 0-.1zM17 8.5a2 2 0 1 0 0-.1zM7 7.5v11M17 10.5c0 3.5-4 4-10 6.5'], ['history', 'History', 'M12 7v5l3 2M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5M3.5 4v4.5H8']] as [id, label, d] (id)}
+      {#each [['explorer', 'Project', 'M3 4.5h6l1.5 2H21v13H3z'], ['database', 'Database', 'M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3'], ['git', 'Source control', 'M6 3v12M18 9a9 9 0 0 1-9 9M21 6a3 3 0 1 1-6 0a3 3 0 1 1 6 0M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0'], ['history', 'History', 'M12 7v5l3 2M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5M3.5 4v4.5H8']] as [id, label, d] (id)}
         <button class:on={activity === id} title={label} aria-label={label} aria-pressed={activity === id} onclick={() => (activity = id as Activity)}>
           <svg viewBox="0 0 24 24"><path {d} /></svg>
         </button>
@@ -484,7 +525,7 @@
         {/if}
       {:else if activity === 'git'}
         <div class="side-head"><span>Source control</span></div>
-        <GitPanel {dir} stamp={gitStamp} beforecommit={saveAll} ondiff={openDiff} oncommit={openCommit} />
+        <GitPanel {dir} stamp={gitStamp} beforecommit={saveAll} ondiff={openDiff} oncommit={openCommit} onchanged={reloadFromDisk} />
       {:else}
         <div class="side-head"><span>Queries</span><em>{queries.length}</em><div class="grow"></div>{#if queries.length}<button class="btn ghost tiny" onclick={clearQueryHistory}>Clear</button>{/if}</div>
         <div class="history-list">
@@ -542,12 +583,19 @@
             <span class="path">{t.path}</span>
             <div class="grow"></div>
             <span class="muted small">{dirty(t) ? 'Unsaved · Ctrl+S' : 'Saved'}</span>
+            <button class="btn ghost icon" onclick={() => fileEl?.undo?.()} title="Undo (Ctrl+Z)" aria-label="Undo">
+              <svg viewBox="0 0 16 16"><path d="M3.5 6.5h6a3.5 3.5 0 0 1 0 7H6M3.5 6.5 6.5 3.5M3.5 6.5l3 3" /></svg>
+            </button>
+            <button class="btn ghost icon" onclick={() => fileEl?.redo?.()} title="Redo (Ctrl+Y)" aria-label="Redo">
+              <svg viewBox="0 0 16 16"><path d="M12.5 6.5h-6a3.5 3.5 0 0 0 0 7H10M12.5 6.5 9.5 3.5M12.5 6.5l-3 3" /></svg>
+            </button>
+            <button class="btn ghost" disabled={!dirty(t)} onclick={() => ((t.text = t.saved), editorRev++)} title="Throw away the edits since the last save">Revert</button>
             <button class="btn ghost" onclick={() => (deleting = t.path)}>Delete</button>
             <button class="btn" disabled={!dirty(t)} onclick={() => saveTab(t)}>Save</button>
           </div>
           <div class="editor">
-            {#key t.id}
-              <div class="fill" use:sqlEditor={{ doc: t.text, onchange: (x) => (t.text = x), onsave: () => saveTab(t) }}></div>
+            {#key `${t.id}:${editorRev}`}
+              <div class="fill" bind:this={fileEl} use:sqlEditor={{ doc: t.text, onchange: (x) => (t.text = x), onsave: () => saveTab(t) }}></div>
             {/key}
           </div>
         {:else if current.type === 'history'}
@@ -603,6 +651,22 @@
         {/if}
       </div>
 
+      {#if terminalOpen}
+        <div class="terminal" style:height="{terminalHeight}px">
+          <div class="term-grip" role="separator" aria-orientation="horizontal" aria-label="Resize the terminal" onpointerdown={dragTerminal}></div>
+          <div class="section-head">
+            <span>Terminal</span><em title={dir}>{dir}</em>
+            <div class="grow"></div>
+            {#if terminalExit}<span class="exit">{terminalExit}</span>{/if}
+            <button class="btn ghost" onclick={restartTerminal} title="Start a new shell">Restart</button>
+            <button class="btn ghost" onclick={() => (terminalOpen = false)} title="Close (Ctrl+`)">Close</button>
+          </div>
+          {#key terminalRun}
+            <Terminal {dir} onexit={(why) => (terminalExit = why)} />
+          {/key}
+        </div>
+      {/if}
+
       {#if build && showProblems}
         <div class="problems">
           <div class="section-head">
@@ -635,6 +699,12 @@
     {/if}
     <span>{files.length} files</span>
     {#if target}<span>Target: {target.name} · {mask(target.url)}</span>{/if}
+    <div class="grow"></div>
+    {#if canTerminal}
+      <button class="link-plain term-toggle" class:on={terminalOpen} onclick={toggleTerminal} title="A shell in the project folder (Ctrl+`)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM5 6.5l2 1.5-2 1.5M8.5 10h2.5" /></svg> Terminal
+      </button>
+    {/if}
   </footer>
 </div>
 
@@ -780,6 +850,7 @@
   .welcome ul { padding-left: 18px; display: grid; gap: 8px; }
   .file-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
   .path { font: 12px var(--mono); color: var(--muted); }
+  .file-bar svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   .muted { color: var(--muted); }
   .small { font-size: 12px; }
   .editor { position: relative; flex: 1; min-height: 0; background: var(--surface); }
@@ -795,6 +866,17 @@
   .status-strip { display: flex; gap: 16px; align-items: center; height: 24px; padding: 0 12px; font-size: 11.5px; color: var(--muted); background: var(--surface-2); border-top: 1px solid var(--border); }
   .link-plain { border: 0; background: none; padding: 0; font-size: 11.5px; color: var(--added); }
   .link-plain.bad { color: var(--danger); }
+
+  .terminal { position: relative; display: flex; flex-direction: column; flex: none; min-height: 100px; border-top: 1px solid var(--border); background: var(--surface); }
+  .terminal .section-head { padding: 4px 8px 2px 12px; }
+  .terminal .section-head em { font: 400 11px var(--mono); text-transform: none; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .terminal .section-head .btn { height: 22px; padding: 0 8px; font-size: 11.5px; text-transform: none; letter-spacing: 0; font-weight: 500; }
+  .exit { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--faint); }
+  .term-grip { position: absolute; top: -3px; left: 0; right: 0; height: 6px; cursor: row-resize; z-index: 3; }
+  .term-grip:hover { background: color-mix(in srgb, var(--accent) 40%, transparent); }
+  .term-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+  .term-toggle:hover, .term-toggle.on { color: var(--accent); }
+  .term-toggle svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 
   .targets { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
   .targets li { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; }

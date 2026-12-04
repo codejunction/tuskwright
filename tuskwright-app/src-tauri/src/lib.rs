@@ -17,7 +17,7 @@ fn with<T>(
 
 #[tauri::command]
 fn info() -> serde_json::Value {
-    serde_json::json!({ "mode": "desktop", "version": env!("CARGO_PKG_VERSION") })
+    serde_json::json!({ "mode": "desktop", "version": env!("CARGO_PKG_VERSION"), "terminal": true })
 }
 
 #[tauri::command]

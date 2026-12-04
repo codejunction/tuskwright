@@ -204,3 +204,124 @@ pub fn push(dir: &str) -> Result<String, String> {
         }
     })
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Branches {
+    pub current: String,
+    pub local: Vec<String>,
+    /// Remote branches without a local one of the same name, as `origin/name`.
+    pub remote: Vec<String>,
+}
+
+pub fn branches(dir: &str) -> Result<Branches, String> {
+    let list = |args: &[&str]| -> Result<Vec<String>, String> {
+        Ok(git(dir, args)?
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect())
+    };
+    let current = git(dir, &["branch", "--show-current"])?.trim().to_owned();
+    let local = list(&["branch", "--format=%(refname:short)"])?;
+    let remote = list(&["branch", "-r", "--format=%(refname:short)"])?
+        .into_iter()
+        // `origin` alone is the remote's HEAD.
+        .filter(|r| {
+            r.split_once('/')
+                .is_some_and(|(_, n)| n != "HEAD" && !local.iter().any(|l| l == n))
+        })
+        .collect();
+    Ok(Branches {
+        current,
+        local,
+        remote,
+    })
+}
+
+fn branch_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() || name.starts_with('-') {
+        return Err(format!("'{name}' is not a branch name"));
+    }
+    Ok(name)
+}
+
+/// Switches to a branch; a remote one (`origin/name`) gets a local branch that tracks it.
+pub fn switch(dir: &str, name: &str) -> Result<String, String> {
+    let name = branch_name(name)?;
+    let out = git(dir, &["switch", name]);
+    match out {
+        Err(e) if name.contains('/') && e.contains("invalid reference") => {
+            let local = name.split_once('/').map_or(name, |(_, n)| n);
+            git(dir, &["switch", "-c", local, "--track", name])
+        }
+        r => r,
+    }
+}
+
+/// Creates a branch from the current commit and switches to it.
+pub fn new_branch(dir: &str, name: &str) -> Result<String, String> {
+    let name = branch_name(name)?;
+    git(dir, &["check-ref-format", "--branch", name])?;
+    git(dir, &["switch", "-c", name])
+}
+
+/// Throws away the changes to `path` (every change in the project when empty): tracked files go
+/// back to the last commit, new files are deleted.
+pub fn discard(dir: &str, path: &str) -> Result<String, String> {
+    let what = if path.is_empty() { "." } else { path };
+    // Unstage first; fails harmlessly before the first commit or for untracked files.
+    let _ = git(dir, &["reset", "-q", "--", what]);
+    let tracked = !git(dir, &["ls-files", "--", what])?.trim().is_empty();
+    if tracked {
+        git(dir, &["checkout", "--", what])?;
+    }
+    git(dir, &["clean", "-fdq", "--", what])?;
+    Ok(format!(
+        "Discarded changes to {}",
+        if path.is_empty() { "the project" } else { path }
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn branches_and_discard() {
+        let root = std::env::temp_dir().join(format!("tusk-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = root.to_string_lossy().into_owned();
+        let d = dir.as_str();
+        init(d).unwrap();
+        git(d, &["config", "user.email", "t@example.com"]).unwrap();
+        git(d, &["config", "user.name", "T"]).unwrap();
+        std::fs::write(root.join("a.sql"), "one").unwrap();
+        commit(d, "first").unwrap();
+
+        new_branch(d, "feature").unwrap();
+        assert_eq!(branches(d).unwrap().current, "feature");
+        assert!(new_branch(d, "-x").is_err());
+        let main = branches(d)
+            .unwrap()
+            .local
+            .into_iter()
+            .find(|b| b != "feature")
+            .unwrap();
+        switch(d, &main).unwrap();
+        assert_eq!(branches(d).unwrap().current, main);
+
+        std::fs::write(root.join("a.sql"), "two").unwrap();
+        std::fs::write(root.join("b.sql"), "new").unwrap();
+        assert_eq!(status(d).unwrap().changes.len(), 2);
+        discard(d, "b.sql").unwrap();
+        assert!(!root.join("b.sql").exists());
+        discard(d, "").unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("a.sql")).unwrap(), "one");
+        assert!(status(d).unwrap().changes.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

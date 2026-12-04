@@ -79,7 +79,7 @@ async function call<T>(cmd: string, args: Record<string, unknown> = {}, workspac
 }
 
 export const api = {
-  info: () => call<{ mode: string; version: string }>('info'),
+  info: () => call<{ mode: string; version: string; terminal?: boolean }>('info'),
   compare: (a: string, b: string, options: Options) => call<Compared>('compare', { a, b, options }),
   objectSql: (id: number) => call<{ a: string | null; b: string | null }>('objectSql', { id }),
   script: (ids: number[], options: Options) => call<Script>('script', { ids, options }),
@@ -89,7 +89,7 @@ export const api = {
 };
 
 /** Project management (`tuskwright::workspace`). */
-const ws = <T,>(cmd: string, args: Record<string, string>) => call<T>(cmd, args, true);
+const ws = <T,>(cmd: string, args: Record<string, string | number>) => call<T>(cmd, args, true);
 export const project = {
   isProject: (dir: string) => ws<boolean>('isProject', { dir }),
   create: (dir: string) => ws<object>('createProject', { dir }),
@@ -114,12 +114,15 @@ export type QueryRun = { sets: ResultSet[]; error: string | null; position: numb
 /** The live database view (`tuskwright::dbtools`). */
 export const db = {
   objects: (url: string) => ws<DbObject[]>('dbObjects', { target: url }),
-  query: (url: string, sql: string) => ws<QueryRun>('runQuery', { target: url, text: sql })
+  /** `id` names the run for `cancel`. */
+  query: (url: string, sql: string, id = '') => ws<QueryRun>('runQuery', { target: url, text: sql, id }),
+  cancel: (id: string) => ws<object>('cancelQuery', { id })
 };
 
 export type GitChange = { path: string; status: string };
 export type GitStatus = { repo: boolean; branch: string; sync: string; changes: GitChange[] };
 export type Commit = { hash: string; author: string; date: string; subject: string };
+export type Branches = { current: string; local: string[]; remote: string[] };
 
 /** Source control of a project (`tuskwright::git`). */
 const text = (p: Promise<{ text: string }>) => p.then((r) => r.text);
@@ -131,7 +134,21 @@ export const git = {
   show: (dir: string, hash: string) => text(ws('gitShow', { dir, stamp: hash })),
   init: (dir: string) => text(ws('gitInit', { dir })),
   pull: (dir: string) => text(ws('gitPull', { dir })),
-  push: (dir: string) => text(ws('gitPush', { dir }))
+  push: (dir: string) => text(ws('gitPush', { dir })),
+  branches: (dir: string) => ws<Branches>('gitBranches', { dir }),
+  switch: (dir: string, name: string) => text(ws('gitSwitch', { dir, name })),
+  newBranch: (dir: string, name: string) => text(ws('gitNewBranch', { dir, name })),
+  /** Back to the last commit; `path` empty: every change in the project. */
+  discard: (dir: string, path = '') => text(ws('gitDiscard', { dir, path }))
+};
+
+/** A shell in a folder (`tuskwright::terminal`), read by long polling. */
+export const term = {
+  open: (dir: string, cols: number, rows: number) => ws<{ id: string }>('termOpen', { dir, cols, rows }).then((r) => r.id),
+  write: (id: string, text: string) => ws<object>('termWrite', { id, text }),
+  read: (id: string) => ws<{ text: string; closed: boolean }>('termRead', { id }),
+  resize: (id: string, cols: number, rows: number) => ws<object>('termResize', { id, cols, rows }),
+  close: (id: string) => ws<object>('termClose', { id })
 };
 
 /** Native pickers on the desktop; the web UI takes typed paths instead. */

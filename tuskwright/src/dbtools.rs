@@ -5,8 +5,10 @@ use crate::live::{describe, tls};
 use crate::{Error, Settings, project};
 use futures_util::StreamExt;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::Path;
-use tokio_postgres::SimpleQueryMessage;
+use std::sync::{Mutex, OnceLock};
+use tokio_postgres::{CancelToken, SimpleQueryMessage};
 
 /// Rows kept per result set; the rest are read and dropped.
 pub const MAX_ROWS: usize = 2000;
@@ -69,11 +71,41 @@ pub struct QueryRun {
     pub millis: u128,
 }
 
+/// Runs that can be cancelled; `None`: cancelled while it was still connecting.
+fn running() -> std::sync::MutexGuard<'static, HashMap<String, Option<CancelToken>>> {
+    static RUNNING: OnceLock<Mutex<HashMap<String, Option<CancelToken>>>> = OnceLock::new();
+    let m = RUNNING.get_or_init(Default::default);
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Asks the server to cancel the query run `id`. A run still connecting stops once connected.
+pub fn cancel(id: &str) -> Result<(), String> {
+    let token = {
+        let mut r = running();
+        match r.get(id) {
+            Some(Some(t)) => t.clone(),
+            _ => {
+                // ponytail: an id cancelled after its run finished stays here; ids are unique.
+                r.insert(id.to_owned(), None);
+                return Ok(());
+            }
+        }
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let tls = tls().map_err(|e: Error| e.to_string())?;
+    rt.block_on(token.cancel_query(tls))
+        .map_err(|e| format!("cancel: {}", describe(&e)))
+}
+
 /// Runs `sql` (one or more statements) on a new connection with the simple query protocol:
 /// values come back as text, and statements without an explicit transaction run in one.
 /// ponytail: a connection per run, so session state (temp tables, SET) does not carry over;
 /// keep a connection per query tab if that matters.
-pub fn query(url: &str, sql: &str) -> Result<QueryRun, String> {
+/// `id` (when not empty) lets `cancel` stop the run.
+pub fn query(url: &str, sql: &str, id: &str) -> Result<QueryRun, String> {
     let started = std::time::Instant::now();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -85,6 +117,19 @@ pub fn query(url: &str, sql: &str) -> Result<QueryRun, String> {
                 .await
                 .map_err(|e| format!("connect: {}", describe(&e)))?;
         let conn = tokio::spawn(connection);
+        if !id.is_empty() {
+            let mut r = running();
+            if let Some(None) = r.get(id) {
+                r.remove(id);
+                return Ok(QueryRun {
+                    sets: vec![],
+                    error: Some("Cancelled before the query started.".into()),
+                    position: None,
+                    millis: started.elapsed().as_millis(),
+                });
+            }
+            r.insert(id.to_owned(), Some(client.cancel_token()));
+        }
         let mut sets = Vec::new();
         let mut cur = ResultSet::default();
         let mut failure = None;
@@ -119,6 +164,7 @@ pub fn query(url: &str, sql: &str) -> Result<QueryRun, String> {
                 }
             }
         }
+        running().remove(id);
         drop(client);
         let _ = conn.await;
         Ok(QueryRun {
@@ -134,4 +180,37 @@ pub fn query(url: &str, sql: &str) -> Result<QueryRun, String> {
             millis: started.elapsed().as_millis(),
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// Needs a server: `TUSKWRIGHT_TEST_DB=postgres://... cargo test -- --ignored cancel`.
+    #[test]
+    #[ignore]
+    fn cancel_stops_a_running_query() {
+        let url = std::env::var("TUSKWRIGHT_TEST_DB").expect("TUSKWRIGHT_TEST_DB");
+        let u = url.clone();
+        let run = std::thread::spawn(move || super::query(&u, "SELECT pg_sleep(20)", "t1"));
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        super::cancel("t1").unwrap();
+        let r = run.join().unwrap().unwrap();
+        assert!(r.millis < 10_000, "{r:?}");
+        assert!(
+            r.error
+                .unwrap_or_default()
+                .to_lowercase()
+                .contains("cancel")
+        );
+        // Once connected, the server cancels the statement itself.
+        let u = url.clone();
+        let run = std::thread::spawn(move || super::query(&u, "SELECT pg_sleep(20)", "t2"));
+        while !matches!(super::running().get("t2"), Some(Some(_))) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        super::cancel("t2").unwrap();
+        let r = run.join().unwrap().unwrap();
+        assert!(r.millis < 10_000, "{r:?}");
+        assert!(r.error.unwrap_or_default().contains("canceling statement"));
+    }
 }

@@ -377,6 +377,10 @@ pub struct Args {
     pub name: String,
     pub stamp: String,
     pub target: String,
+    /// A running query or a terminal.
+    pub id: String,
+    pub cols: u16,
+    pub rows: u16,
 }
 
 /// The workspace calls the desktop and web shells share; `None` for an unknown command.
@@ -394,7 +398,8 @@ pub fn call(cmd: &str, a: Args) -> Option<Result<serde_json::Value, String>> {
             new_object(&a.dir, &a.kind, &a.schema, &a.name, &a.path).map(|p| json!({ "path": p }))
         }
         "dbObjects" => crate::dbtools::objects(&a.target).and_then(|x| v(to_value(x))),
-        "runQuery" => crate::dbtools::query(&a.target, &a.text).and_then(|x| v(to_value(x))),
+        "runQuery" => crate::dbtools::query(&a.target, &a.text, &a.id).and_then(|x| v(to_value(x))),
+        "cancelQuery" => crate::dbtools::cancel(&a.id).map(|_| json!({})),
         "gitStatus" => crate::git::status(&a.dir).and_then(|x| v(to_value(x))),
         "gitHead" => crate::git::head_text(&a.dir, &a.path).map(|t| json!({ "text": t })),
         "gitCommit" => crate::git::commit(&a.dir, &a.text).map(|t| json!({ "text": t })),
@@ -403,6 +408,18 @@ pub fn call(cmd: &str, a: Args) -> Option<Result<serde_json::Value, String>> {
         "gitInit" => crate::git::init(&a.dir).map(|t| json!({ "text": t })),
         "gitPull" => crate::git::pull(&a.dir).map(|t| json!({ "text": t })),
         "gitPush" => crate::git::push(&a.dir).map(|t| json!({ "text": t })),
+        "gitBranches" => crate::git::branches(&a.dir).and_then(|x| v(to_value(x))),
+        "gitSwitch" => crate::git::switch(&a.dir, &a.name).map(|t| json!({ "text": t })),
+        "gitNewBranch" => crate::git::new_branch(&a.dir, &a.name).map(|t| json!({ "text": t })),
+        "gitDiscard" => crate::git::discard(&a.dir, &a.path).map(|t| json!({ "text": t })),
+        "termOpen" => crate::terminal::open(&a.dir, a.cols, a.rows).map(|id| json!({ "id": id })),
+        "termWrite" => crate::terminal::write(&a.id, &a.text).map(|_| json!({})),
+        "termRead" => crate::terminal::read(&a.id).map(|(t, c)| json!({ "text": t, "closed": c })),
+        "termResize" => crate::terminal::resize(&a.id, a.cols, a.rows).map(|_| json!({})),
+        "termClose" => {
+            crate::terminal::close(&a.id);
+            Ok(json!({}))
+        }
         "buildProject" => build(&a.dir).and_then(|b| v(to_value(b))),
         "recordDeployment" => {
             record_deployment(&a.dir, &a.stamp, &a.target, &a.text).map(|p| json!({ "path": p }))

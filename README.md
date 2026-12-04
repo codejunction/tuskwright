@@ -97,8 +97,10 @@ Open the project from the home screen and add the database as a **target**. From
   - pgvector: `vector(1536)`, `halfvec`, `sparsevec`, `hnsw` and `ivfflat` indexes, `<=>`;
   - PostGIS: `geometry(Point,4326)`;
   - also pg_trgm, citext, hstore, ltree, uuid-ossp and pgcrypto.
-- A CodeMirror 6 editor with PostgreSQL syntax highlighting. Build lists each problem with its
-  file, one click away.
+- A CodeMirror 6 editor with PostgreSQL syntax highlighting, undo, redo and revert to the saved
+  file. Build lists each problem with its file, one click away.
+- A terminal in the project folder (`` Ctrl+` ``): PowerShell on Windows (PowerShell 7 when
+  installed), your `$SHELL` elsewhere, or `TUSKWRIGHT_SHELL`.
 
 ### Compare and publish
 
@@ -122,15 +124,19 @@ Open the project from the home screen and add the database as a **target**. From
 - Browse a target database's objects as the files they would be in a project, and open their
   definitions.
 - **Top 100** opens the first rows of any table or view.
-- Run the selection or the whole editor with `Ctrl+Enter` or `F5`. Each statement gets its own
-  result grid, errors point to the failing line, and results export to CSV.
+- Run the selection or the whole editor with `Ctrl+Enter` or `F5`, and **Stop** a long query: the
+  server cancels it. Each statement gets its own result grid, and errors point to the failing line.
+- Sort any column, drag a header's edge to resize it, click a cell to copy its value, and export
+  results to CSV.
 - Every query you run is kept in **History** on this computer, so you can run it again.
 
 ### Source control
 
 <img alt="Git changes with a diff against the last commit" src="docs/screenshots/git.png" width="100%">
 
-- See the project's changed files and open a side-by-side diff against the last commit.
+- See the project's changed files and open a side-by-side diff against the last commit. Discard
+  the changes to one file, or to the whole project, after a confirmation.
+- Switch branches, check out a remote branch, or create a new one.
 - Commit, pull and push from the app. It uses your own `git`, configuration and credentials.
 - Browse the commit history and open any commit as a patch.
 - Projects inside a larger repository work: only the project folder is staged and shown.
@@ -146,6 +152,7 @@ The same Svelte UI runs in two shells over the same Rust engine:
 > [!WARNING]
 > If you bind `serve` to another address (`--host 0.0.0.0`), anyone with the token can read and
 > deploy to every database the server can reach. Put it behind TLS and your own access control.
+> The terminal is turned off in that case: it is only offered when `serve` listens on loopback.
 
 Targets (database URLs) are stored on the local machine only, never in the project.
 

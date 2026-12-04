@@ -25,6 +25,8 @@ struct Ui;
 struct AppState {
     token: String,
     session: Mutex<Option<Session>>,
+    /// The terminal runs shells on this machine: only offered when serving on loopback.
+    terminal: bool,
 }
 
 type Shared = Arc<AppState>;
@@ -104,7 +106,13 @@ async fn api(
 async fn run(st: &Shared, cmd: &str, body: Value) -> Result<Value, Response> {
     let bad = |e: String| error(StatusCode::UNPROCESSABLE_ENTITY, e);
     match cmd {
-        "info" => Ok(json!({ "mode": "web", "version": env!("CARGO_PKG_VERSION") })),
+        "info" => Ok(
+            json!({ "mode": "web", "version": env!("CARGO_PKG_VERSION"), "terminal": st.terminal }),
+        ),
+        _ if cmd.starts_with("term") && !st.terminal => Err(error(
+            StatusCode::FORBIDDEN,
+            "the terminal is only available when `tuskwright serve` listens on this machine only",
+        )),
         _ if !matches!(
             cmd,
             "compare" | "objectSql" | "script" | "deploy" | "updateProject" | "exportProject"
@@ -205,10 +213,12 @@ async fn ui(uri: Uri) -> Response {
     }
 }
 
-pub fn router(token: String) -> Router {
+/// `terminal`: offer shells (only when the server is reachable from this machine alone).
+pub fn router(token: String, terminal: bool) -> Router {
     let state = Arc::new(AppState {
         token,
         session: Mutex::new(None),
+        terminal,
     });
     Router::new()
         .route("/api/{cmd}", post(api))
@@ -230,7 +240,7 @@ pub fn serve(addr: SocketAddr, token: Option<String>) -> std::io::Result<()> {
         if !local.ip().is_loopback() {
             eprintln!("warning: listening beyond this machine; anyone with the token can deploy to databases you name");
         }
-        axum::serve(listener, router(token)).await
+        axum::serve(listener, router(token, local.ip().is_loopback())).await
     })
 }
 
@@ -247,7 +257,7 @@ mod tests {
             .build()
             .unwrap();
         rt.block_on(async {
-            let app = router("t0k".into());
+            let app = router("t0k".into(), false);
             let call = |token: &str, cmd: &str, body: Value| {
                 Request::post(format!("/api/{cmd}"))
                     .header("content-type", "application/json")
@@ -261,6 +271,12 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+            let r = app
+                .clone()
+                .oneshot(call("t0k", "termOpen", json!({ "dir": "." })))
+                .await
+                .unwrap();
+            assert_eq!(r.status(), StatusCode::FORBIDDEN);
             let dir = std::env::temp_dir().join(format!("tusk-serve-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let (a, b) = (dir.join("a.sql"), dir.join("b.sql"));

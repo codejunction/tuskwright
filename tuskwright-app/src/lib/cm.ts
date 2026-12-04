@@ -7,6 +7,7 @@ import { EditorState, Prec, type Extension } from '@codemirror/state';
 import { sql, PostgreSQL } from '@codemirror/lang-sql';
 import { syntaxHighlighting, HighlightStyle, foldGutter } from '@codemirror/language';
 import { MergeView } from '@codemirror/merge';
+import { undo, redo } from '@codemirror/commands';
 import { tags as t } from '@lezer/highlight';
 
 const highlight = HighlightStyle.define([
@@ -113,9 +114,16 @@ export function sqlEditor(
     })
   });
   view.focus();
-  (node as HTMLElement & { runText?: () => string }).runText = () => runText(view);
+  Object.assign(node as EditorEl, {
+    runText: () => runText(view),
+    undo: () => (undo(view), view.focus()),
+    redo: () => (redo(view), view.focus())
+  });
   return { update: (next: typeof p) => (cur = next), destroy: () => view.destroy() };
 }
+
+/** The element `sqlEditor` is on, with its commands. */
+export type EditorEl = HTMLElement & { runText?: () => string; undo?: () => void; redo?: () => void };
 
 function runText(v: EditorView) {
   const s = v.state.selection.main;
