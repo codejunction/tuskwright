@@ -14,7 +14,27 @@ env:
   GH_TOKEN: ${{ github.token }}
 
 jobs:
+  # Every release updates the README text and its screenshots (docs/RELEASING.md).
+  readme:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: README and screenshots changed since the previous release
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)
+          if [ -z "$prev" ]; then echo "first release"; exit 0; fi
+          for p in README.md docs/screenshots; do
+            if git diff --quiet "$prev" "$TAG" -- "$p"; then
+              echo "::error::$p has not changed since $prev. Update the README and capture the screenshots again (docs/RELEASING.md)."
+              exit 1
+            fi
+          done
+          echo "README and screenshots updated since $prev"
+
   create:
+    needs: readme
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

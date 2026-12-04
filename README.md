@@ -103,7 +103,7 @@ Open the project from the home screen and add the database as a **target**. From
 
 ### Database projects
 
-<img alt="Project explorer and SQL editor" src="docs/screenshots/editor.png" width="100%">
+<img alt="Project explorer, the SQL editor with undo and redo, and the terminal in the project folder" src="docs/screenshots/editor.png" width="100%">
 
 - One SQL file per object, grouped by schema and kind, in pgCodeKeeper's layout
   (`SCHEMA/<schema>/<KIND>/<name>.sql`).
@@ -140,7 +140,7 @@ Open the project from the home screen and add the database as a **target**. From
 
 ### Live database and queries
 
-<img alt="Query runner with a result grid" src="docs/screenshots/query.png" width="100%">
+<img alt="Query runner with a result grid sorted by a column, one cell picked" src="docs/screenshots/query.png" width="100%">
 
 - Browse a target database's objects as the files they would be in a project, and open their
   definitions.
@@ -153,7 +153,7 @@ Open the project from the home screen and add the database as a **target**. From
 
 ### Source control
 
-<img alt="Git changes with a diff against the last commit" src="docs/screenshots/git.png" width="100%">
+<img alt="Source control: the branch picker, changed files with a discard button, and a diff against the last commit" src="docs/screenshots/git.png" width="100%">
 
 - See the project's changed files and open a side-by-side diff against the last commit. Discard
   the changes to one file, or to the whole project, after a confirmation.
@@ -230,7 +230,9 @@ git clone https://github.com/codejunction/tuskwright && cd tuskwright
 ```
 
 Pushing a `v*` tag runs the [release workflow](.github/workflows/release.yml), which builds every
-platform's binaries and installers and attaches them to a GitHub release.
+platform's binaries and installers and attaches them to a GitHub release. Every release updates
+this README and its screenshots; [docs/RELEASING.md](docs/RELEASING.md) has the checklist and
+the script that captures the images, and the workflow refuses a tag without them.
 
 ## Repository layout
 
@@ -240,7 +242,7 @@ platform's binaries and installers and attaches them to a GitHub release.
 | [`tuskwright-app/`](tuskwright-app/) | Svelte UI and the Tauri desktop shell (`src-tauri/`) |
 | [`fixtures/`](fixtures/) | pgCodeKeeper's PostgreSQL test fixtures, the acceptance suite |
 | [`utils-rs/`](utils-rs/) | The first unit ported with rust-anything, recorded against the Java original |
-| [`docs/`](docs/) | Decision records, port map, glossary and handoff notes |
+| [`docs/`](docs/) | Decision records, port map, glossary, handoff notes and the release checklist |
 
 ## License
 
