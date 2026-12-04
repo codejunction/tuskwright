@@ -232,6 +232,20 @@
     'SEQUENCE', 'ENUM TYPE', 'COMPOSITE TYPE', 'DOMAIN', 'COLLATION', 'EXTENSION', 'SERVER'
   ];
   const childKinds = ['INDEX', 'CONSTRAINT', 'TRIGGER', 'POLICY'];
+  const extensions = [
+    ['vector', 'pgvector: vector similarity search'],
+    ['postgis', 'Spatial types and functions'],
+    ['pg_trgm', 'Trigram similarity and indexes'],
+    ['citext', 'Case-insensitive text'],
+    ['hstore', 'Key/value pairs'],
+    ['uuid-ossp', 'UUID generators'],
+    ['pgcrypto', 'Cryptographic functions'],
+    ['ltree', 'Hierarchical labels'],
+    ['unaccent', 'Text search without accents'],
+    ['btree_gist', 'B-tree operators for GiST'],
+    ['pg_stat_statements', 'Query statistics'],
+    ['postgres_fdw', 'Remote PostgreSQL tables']
+  ];
   const relations = $derived(files.filter((f) => f.kind === 'TABLE' || f.kind === 'VIEW'));
   const isChild = $derived(childKinds.includes(newKind));
   const needsSchema = $derived(!isChild && newKind !== 'SCHEMA' && newKind !== 'SERVER');
@@ -674,8 +688,18 @@
     </div>
     <label class="plain">
       <span>Name</span>
-      <input bind:value={newObjName} spellcheck="false" onkeydown={(e) => e.key === 'Enter' && newObjName.trim() && addObject()} />
+      <input
+        bind:value={newObjName}
+        spellcheck="false"
+        list={newKind === 'EXTENSION' ? 'extensions' : undefined}
+        placeholder={newKind === 'EXTENSION' ? 'e.g. vector, postgis, pg_trgm' : ''}
+        onkeydown={(e) => e.key === 'Enter' && newObjName.trim() && addObject()}
+      />
+      <datalist id="extensions">{#each extensions as [x, about] (x)}<option value={x}>{about}</option>{/each}</datalist>
     </label>
+    {#if newKind === 'EXTENSION'}
+      <p>The extension must be installed on the database server. Its types, operators and index methods (such as <code>vector(1536)</code> with <code>hnsw</code>) can then be used in any object.</p>
+    {/if}
     <p>{isChild ? 'Adds the template to the end of the table’s file and opens it.' : 'Creates the file from a template at its place in the project and opens it.'}</p>
     {#snippet foot()}
       <button class="btn" onclick={() => (adding = false)}>Cancel</button>

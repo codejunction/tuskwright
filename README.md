@@ -92,6 +92,11 @@ Open the project from the home screen and add the database as a **target**. From
   - tables, views, materialized views, functions, trigger functions, procedures and aggregates;
   - sequences, enum and composite types, domains, collations, extensions and foreign servers;
   - indexes, constraints, triggers and row-level security policies on a table.
+- **Extensions work everywhere.** Their types, operator classes, operators and index methods
+  compare, deploy and round-trip like built-in ones, for example:
+  - pgvector: `vector(1536)`, `halfvec`, `sparsevec`, `hnsw` and `ivfflat` indexes, `<=>`;
+  - PostGIS: `geometry(Point,4326)`;
+  - also pg_trgm, citext, hstore, ltree, uuid-ossp and pgcrypto.
 - A CodeMirror 6 editor with PostgreSQL syntax highlighting. Build lists each problem with its
   file, one click away.
 
