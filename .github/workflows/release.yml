@@ -1,0 +1,95 @@
+name: release
+# Push a tag like v0.1.0: builds the CLI (with the web UI embedded) and the desktop installers
+# for every platform and attaches them to a GitHub release. install.sh / install.ps1 download
+# the CLI archives from the latest release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.ref_name }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Tuskwright $TAG" --generate-notes
+
+  cli:
+    needs: create
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the web UI (embedded in the binary)
+        working-directory: tuskwright-app
+        run: npm ci && npm run build
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build
+        working-directory: tuskwright
+        shell: bash
+        run: |
+          [ "$RUNNER_OS" = Windows ] && export LIBCLANG_PATH="C:/Program Files/LLVM/bin"
+          cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package and upload
+        shell: bash
+        run: |
+          name=tuskwright-${{ matrix.target }}
+          dir=tuskwright/target/${{ matrix.target }}/release
+          if [ "$RUNNER_OS" = Windows ]; then
+            asset=$name.zip
+            7z a -tzip "$asset" "./$dir/tuskwright.exe" LICENSE NOTICE README.md
+          else
+            asset=$name.tar.gz
+            tar -czf "$asset" -C "$dir" tuskwright -C "$GITHUB_WORKSPACE" LICENSE NOTICE README.md
+          fi
+          if command -v sha256sum >/dev/null; then sha256sum "$asset"; else shasum -a 256 "$asset"; fi > "$asset.sha256"
+          gh release upload "$TAG" "$asset" "$asset.sha256" --clobber
+
+  desktop:
+    needs: create
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Build installers
+        working-directory: tuskwright-app
+        shell: bash
+        run: |
+          [ "$RUNNER_OS" = Windows ] && export LIBCLANG_PATH="C:/Program Files/LLVM/bin"
+          npm ci
+          npm run tauri build
+      - name: Upload
+        shell: bash
+        run: |
+          shopt -s nullglob
+          b=tuskwright-app/src-tauri/target/release/bundle
+          gh release upload "$TAG" $b/msi/*.msi $b/nsis/*.exe $b/dmg/*.dmg $b/appimage/*.AppImage $b/deb/*.deb $b/rpm/*.rpm --clobber

@@ -147,8 +147,10 @@
   let targets = $state<Target[]>([]);
   let targetIdx = $state(0);
   $effect(() => {
-    targets = load<Target[]>(targetsKey, []);
-    targetIdx = Math.min(load(targetsKey + ':sel', 0), Math.max(targets.length - 1, 0));
+    // A local: reading `targets` here would make the effect depend on what it writes (a loop).
+    const list = load<Target[]>(targetsKey, []);
+    targets = list;
+    targetIdx = Math.min(load(targetsKey + ':sel', 0), Math.max(list.length - 1, 0));
   });
   const target = $derived(targets[targetIdx]);
   function saveTargets() {

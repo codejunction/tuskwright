@@ -1,93 +1,214 @@
+<div align="center">
+
 # Tuskwright
 
-PostgreSQL schema-as-code: keep your database as a project of SQL files, compare it with a
-live database or a dump, and get a migration script that changes one into the other.
+**PostgreSQL schema-as-code. Keep your database as a project, review every change, publish with confidence.**
 
-Tuskwright is a Rust port of [pgCodeKeeper](https://github.com/pgcodekeeper/pgcodekeeper-core)
-and reads and writes pgCodeKeeper's project format, so existing projects open as they are.
+[![CI](https://github.com/codejunction/tuskwright/actions/workflows/ci.yml/badge.svg)](https://github.com/codejunction/tuskwright/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/codejunction/tuskwright?sort=semver)](https://github.com/codejunction/tuskwright/releases/latest)
+[![License](https://img.shields.io/github/license/codejunction/tuskwright)](LICENSE)
 
-## Status
+[Install](#install) · [Quick start](#quick-start) · [Features](#features) · [CLI](#command-line) · [Building](#building-from-source) · [Docs](docs/)
 
-| Part | State |
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/publish-dark.png">
+  <img alt="Publishing a project to a database: the object diff between the database and the project" src="docs/screenshots/publish-light.png" width="900">
+</picture>
+
+</div>
+
+<br>
+
+Tuskwright keeps every table, view, function and type as its own SQL file. You build the project,
+compare it with a live database, a dump or another project, and get the migration script that turns
+one into the other. Changes made directly in a database can be pulled back into the project.
+
+On top of that it combines what you would otherwise use three tools for. It manages database projects
+the way SQL Database Projects does in VS Code. It browses a live database and runs queries, as SSMS
+does. And it handles git: changes, diffs, commits, pull and push.
+
+Tuskwright is a Rust port of [pgCodeKeeper](https://github.com/pgcodekeeper/pgcodekeeper-core). It
+reads and writes the pgCodeKeeper project format, so existing projects open unchanged, and it
+produces the same migration scripts, byte for byte, on pgCodeKeeper's own test fixtures.
+
+## Install
+
+**Linux and macOS** (x86_64 and arm64):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/codejunction/tuskwright/main/install.sh | sh
+```
+
+**Windows** (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/codejunction/tuskwright/main/install.ps1 | iex
+```
+
+The scripts download the latest [release](https://github.com/codejunction/tuskwright/releases/latest) and verify
+its SHA-256 checksum. They install the single `tuskwright` binary, which includes the web UI, into
+`~/.local/bin`; on Windows they use `%LOCALAPPDATA%\Programs\tuskwright` and add it to your PATH.
+
+| Variable | Effect |
 |---|---|
-| Engine (model, compare, dependency ordering, script) | done: every pgCodeKeeper PostgreSQL diff fixture passes (312/312, plus 84/84 selected-object fixtures) |
-| Project format (`SCHEMA/<schema>/<TYPE>/<name>.sql`) | done: export, load, partial update; 635/635 fixture inputs round-trip losslessly |
-| Live databases | done: schema read through `pg_dump`, scripts run with tokio-postgres (TLS by rustls) |
-| CLI | done |
-| Desktop app (Tauri 2 + Svelte + CodeMirror 6) | done |
-| Web UI (`tuskwright serve`) | done: the same UI, embedded in the CLI binary |
+| `TUSKWRIGHT_VERSION` | Install a given release, e.g. `v0.1.0` (default: latest) |
+| `TUSKWRIGHT_INSTALL` | Install into another folder |
 
-## CLI
+**Desktop app.** Installers for Windows (`.msi`, `.exe`), macOS (`.dmg`) and Linux (`.AppImage`,
+`.deb`, `.rpm`) are attached to each [release](https://github.com/codejunction/tuskwright/releases/latest).
 
-```sh
-cd tuskwright
-cargo build --release
-# FROM / TO: a .sql dump, a project directory or a postgres:// URL
-tuskwright diff  postgres://user@host/db ./my-project -o migrate.sql
-tuskwright export postgres://user@host/db ./my-project
-tuskwright deploy ./my-project --db postgres://user@host/db --dry-run
-tuskwright check-danger migrate.sql
-```
+**Requirements.** Reading a live database uses `pg_dump` from the PostgreSQL client tools, so it
+must be on your PATH, or set `TUSKWRIGHT_PG_DUMP` to its location. Files and dumps need nothing extra.
 
-`deploy` refuses scripts that drop tables or columns, change column types, restart sequences
-or update rows unless you pass `--allow`. Reading a live database needs `pg_dump` on PATH (or
-`TUSKWRIGHT_PG_DUMP`).
-
-## Desktop and web
-
-One Svelte UI runs in two shells over the same compare session (`tuskwright::session`):
-
-- **Desktop:** `cd tuskwright-app && npm install && npm run tauri build` (or `npm run tauri dev`).
-- **Web:** `tuskwright serve [--host 127.0.0.1] [--port 7070]` serves the UI from the CLI binary
-  and prints a URL with a one-time token. Every API call needs that token. It listens on
-  loopback by default; on another address anyone with the token can read and deploy to the
-  databases the server can reach, so put it behind TLS and your own access control.
-
-The UI is built around a **database project**, a folder with one SQL file per object:
-
-- **Create** a project from an existing database (or a dump), start an empty one, or open an
-  existing pgCodeKeeper project.
-- **Edit** objects in the explorer and editor; *New object* writes a template at the right place.
-- **Build** (Ctrl+Shift+B) checks every file's syntax and loads the whole project.
-- **Publish** compares the project with a target database and deploys the differences you pick.
-  Scripts that can lose data need an explicit confirmation, and every deployed script is kept
-  in the project under `.tuskwright/deployments/`.
-- **Pull** compares the target with the project and writes the database's changes into the
-  project files.
-- **New object** has templates for tables, views, materialized views, functions, trigger functions,
-  procedures, aggregates, sequences, enum and composite types, domains, collations, extensions and
-  foreign servers, and adds indexes, constraints, triggers and policies to a table's file.
-- **Database** browses the target database's objects (as the files they would be in a project),
-  shows their definitions and the first rows of a table, and runs queries: Ctrl+Enter or F5 runs the
-  selection or the whole editor, each statement gets its own result grid, and results export to CSV.
-- **Source control** shows the project's git changes (with a diff against the last commit), commits,
-  pulls and pushes, and lists the commit history.
-- **History** keeps every query you ran (on this computer) and every script you deployed (in the
-  project): the migration history of each target.
-- **Compare schemas** (from the home screen) compares any two databases, projects or dumps.
-
-Target databases are remembered per project on the local machine only, never in the project.
-
-The web UI is embedded at compile time: run `npm run build` in `tuskwright-app` before
-`cargo build`, or `serve` answers with the API only.
-
-## Building
-
-Rust 1.85+ and a C toolchain with libclang (pg_query builds PostgreSQL's parser). On Windows
-install LLVM and set `LIBCLANG_PATH=C:\Program Files\LLVM\bin`.
+## Quick start
 
 ```sh
-cd tuskwright && cargo test
+# Turn an existing database into a project
+tuskwright export postgres://user@localhost/shop ./shop
+
+# Open the UI in your browser
+tuskwright serve
 ```
 
-## Layout
+Open the project from the home screen and add the database as a **target**. From there:
 
-- `tuskwright/`: engine library and CLI
-- `tuskwright-app/`: the UI (Svelte) and the desktop shell (`src-tauri`)
-- `fixtures/`: pgCodeKeeper's PostgreSQL test fixtures (acceptance suite)
-- `utils-rs/`: the first unit ported with rust-anything (recorded against the Java original)
-- `docs/`: decisions (ADRs), port map, glossary, handoff notes
+1. **Build** (`Ctrl+Shift+B`) checks every file and loads the whole project.
+2. **Publish** compares the project with the target and shows each difference with its script.
+3. **Pull** writes changes made in the database back into the project files.
+
+## Features
+
+### Database projects
+
+<img alt="Project explorer and SQL editor" src="docs/screenshots/editor.png" width="100%">
+
+- One SQL file per object, grouped by schema and kind, in pgCodeKeeper's layout
+  (`SCHEMA/<schema>/<KIND>/<name>.sql`).
+- Start a project from an existing database or dump, start an empty one, or open an existing
+  pgCodeKeeper project.
+- **New object** writes a template at the right path for:
+  - tables, views, materialized views, functions, trigger functions, procedures and aggregates;
+  - sequences, enum and composite types, domains, collations, extensions and foreign servers;
+  - indexes, constraints, triggers and row-level security policies on a table.
+- A CodeMirror 6 editor with PostgreSQL syntax highlighting. Build lists each problem with its
+  file, one click away.
+
+### Compare and publish
+
+<img alt="Publish: the migration script for the selected differences" src="docs/screenshots/script.png" width="100%">
+
+- Compare any two sources: a project, a live database or a `.sql` dump.
+- Pick the objects to deploy. The script follows dependency order and is regenerated as you pick.
+- Script options:
+  - transaction wrapping, `IF EXISTS` / `IF NOT EXISTS` and drop-before-create;
+  - `CREATE INDEX CONCURRENTLY`, `NOT VALID` constraints and skipping function body checks;
+  - ignoring column order, owners and privileges.
+- **Safe by default.** Statements that can lose data need explicit confirmation, for example
+  `DROP TABLE`, `DROP COLUMN`, column type changes, `ALTER SEQUENCE … RESTART` and `UPDATE`.
+- Every deployed script is kept in the project under `.tuskwright/deployments/`. That is the
+  migration history of each target.
+
+### Live database and queries
+
+<img alt="Query runner with a result grid" src="docs/screenshots/query.png" width="100%">
+
+- Browse a target database's objects as the files they would be in a project, and open their
+  definitions.
+- **Top 100** opens the first rows of any table or view.
+- Run the selection or the whole editor with `Ctrl+Enter` or `F5`. Each statement gets its own
+  result grid, errors point to the failing line, and results export to CSV.
+- Every query you run is kept in **History** on this computer, so you can run it again.
+
+### Source control
+
+<img alt="Git changes with a diff against the last commit" src="docs/screenshots/git.png" width="100%">
+
+- See the project's changed files and open a side-by-side diff against the last commit.
+- Commit, pull and push from the app. It uses your own `git`, configuration and credentials.
+- Browse the commit history and open any commit as a patch.
+- Projects inside a larger repository work: only the project folder is staged and shown.
+
+### Desktop and web
+
+The same Svelte UI runs in two shells over the same Rust engine:
+
+- **Desktop:** a native Tauri 2 app for Windows, macOS and Linux.
+- **Web:** `tuskwright serve` serves the UI from the CLI binary and prints a URL with a one-time
+  token. It listens on loopback by default.
+
+> [!WARNING]
+> If you bind `serve` to another address (`--host 0.0.0.0`), anyone with the token can read and
+> deploy to every database the server can reach. Put it behind TLS and your own access control.
+
+Targets (database URLs) are stored on the local machine only, never in the project.
+
+## Command line
+
+`FROM` and `TO` can be a `postgres://` URL, a project directory or a `.sql` dump.
+
+```sh
+tuskwright diff   postgres://user@host/db ./my-project -o migrate.sql   # write a migration script
+tuskwright export postgres://user@host/db ./my-project                  # database or dump -> project
+tuskwright init   ./my-project                                          # empty project
+tuskwright deploy ./my-project --db postgres://user@host/db --dry-run   # diff, check, then run
+tuskwright apply  --db postgres://user@host/db migrate.sql              # run a script
+tuskwright check-danger migrate.sql                                     # list data-losing statements
+tuskwright serve  [--host 127.0.0.1] [--port 7070]                      # the UI in a browser
+```
+
+`deploy` refuses scripts with data-losing statements unless you pass `--allow`, and
+`check-danger` exits with status 1 when it finds any, which makes it easy to use as a CI gate.
+Run `tuskwright <command> --help` for every option.
+
+## Compatibility
+
+| Area | Status |
+|---|---|
+| Compare engine (model, diff, dependency ordering, script) | All of pgCodeKeeper's PostgreSQL diff fixtures pass: 312/312, plus 84/84 selected-object fixtures |
+| Project format | Export, load and partial update; 635/635 fixture inputs round-trip losslessly |
+| Live databases | Schemas read through `pg_dump`; scripts run with tokio-postgres, TLS through rustls |
+| SQL parsing | PostgreSQL's own parser through `pg_query` |
+
+The [decision records](docs/DECISIONS.md) explain where and why Tuskwright differs from pgCodeKeeper.
+
+## Building from source
+
+You need:
+
+- Rust 1.85 or newer;
+- Node.js 22;
+- a C toolchain with libclang, because `pg_query` compiles PostgreSQL's parser. On Windows, install
+  LLVM and set `LIBCLANG_PATH=C:\Program Files\LLVM\bin`.
+
+```sh
+git clone https://github.com/codejunction/tuskwright && cd tuskwright
+
+# The web UI is embedded in the CLI at compile time, so build it first
+(cd tuskwright-app && npm ci && npm run build)
+
+# CLI
+(cd tuskwright && cargo build --release && cargo test)
+
+# Desktop app
+(cd tuskwright-app && npm run tauri build)
+```
+
+Pushing a `v*` tag runs the [release workflow](.github/workflows/release.yml), which builds every
+platform's binaries and installers and attaches them to a GitHub release.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| [`tuskwright/`](tuskwright/) | Engine library and the `tuskwright` CLI |
+| [`tuskwright-app/`](tuskwright-app/) | Svelte UI and the Tauri desktop shell (`src-tauri/`) |
+| [`fixtures/`](fixtures/) | pgCodeKeeper's PostgreSQL test fixtures, the acceptance suite |
+| [`utils-rs/`](utils-rs/) | The first unit ported with rust-anything, recorded against the Java original |
+| [`docs/`](docs/) | Decision records, port map, glossary and handoff notes |
 
 ## License
 
-Apache-2.0. See `LICENSE` and `NOTICE`.
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Tuskwright is derived from
+pgCodeKeeper, which is also Apache-2.0 licensed.
