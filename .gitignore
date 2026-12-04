@@ -4,3 +4,6 @@ tuskwright-app/build/
 tuskwright-app/.svelte-kit/
 tuskwright-app/src-tauri/gen/schemas/
 *.log
+
+# playwright-cli session files (screenshot capture)
+.playwright-cli/
