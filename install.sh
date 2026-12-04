@@ -28,7 +28,10 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 echo "Downloading $url"
-curl -fsSL "$url" -o "$tmp/$asset"
+curl -fsSL "$url" -o "$tmp/$asset" || {
+  echo "tuskwright: no download at $url. Releases: https://github.com/$repo/releases" >&2
+  exit 1
+}
 curl -fsSL "$url.sha256" -o "$tmp/$asset.sha256"
 
 want=$(cut -d ' ' -f 1 "$tmp/$asset.sha256")

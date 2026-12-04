@@ -19,7 +19,8 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
     Write-Host "Downloading $url"
     $zip = Join-Path $tmp $asset
-    Invoke-WebRequest -UseBasicParsing $url -OutFile $zip
+    try { Invoke-WebRequest -UseBasicParsing $url -OutFile $zip }
+    catch { throw "No Tuskwright download at $url ($($_.Exception.Message)). Releases: https://github.com/$repo/releases" }
     $sum = Join-Path $tmp "$asset.sha256"
     Invoke-WebRequest -UseBasicParsing "$url.sha256" -OutFile $sum
     $want = ((Get-Content -Raw $sum).Trim() -split '\s+')[0]
