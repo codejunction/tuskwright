@@ -1,8 +1,9 @@
 <script lang="ts">
   import { api, project, isDesktop, pick } from './api';
   import { load, store, baseName, isUrl } from './prefs';
-  import { toast, fail } from './toast.svelte';
+  import { toast, fail, errText } from './toast.svelte';
   import Modal from './Modal.svelte';
+  import PgToolsHint from './PgToolsHint.svelte';
   import SourceField from './SourceField.svelte';
 
   let { onopen, oncompare }: { onopen: (dir: string) => void; oncompare: () => void } = $props();
@@ -36,6 +37,7 @@
 
   // ---------------------------------------------------------------- new project
   let creating = $state(false);
+  let createError = $state('');
   let from = $state<'database' | 'empty'>('database');
   let source = $state('');
   let dir = $state('');
@@ -56,6 +58,7 @@
 
   async function create() {
     busy = true;
+    createError = '';
     try {
       if (from === 'empty') {
         await project.create(dir.trim());
@@ -67,7 +70,8 @@
       creating = false;
       onopen(dir.trim());
     } catch (e) {
-      fail(e);
+      if (errText(e).includes('needs pg_dump')) createError = errText(e);
+      else fail(e);
     } finally {
       busy = false;
     }
@@ -137,6 +141,7 @@
     {#if from === 'database'}
       <p>Reads the schema and writes every object as its own SQL file. A dump or another project works as the source too.</p>
       <SourceField label="Database" hint="postgres://user@host/db" bind:value={source} recent={sources} />
+      {#if createError}<PgToolsHint error={createError} onready={create} />{/if}
     {/if}
     <label class="plain">
       <span>Project folder (new or empty)</span>

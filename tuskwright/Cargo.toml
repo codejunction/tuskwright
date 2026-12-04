@@ -1,6 +1,6 @@
 [package]
 name = "tuskwright"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "Apache-2.0"
 description = "PostgreSQL schema-as-code: projects, compare and migration scripts (a Rust port of pgCodeKeeper)"
@@ -21,6 +21,7 @@ tokio-postgres-rustls = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
 portable-pty = "0.9.0"
+sha2 = "0.10"
 
 [features]
 default = ["cli"]

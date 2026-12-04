@@ -7,6 +7,7 @@
   import { sqlView, mergeView } from './cm';
   import { load, store, defaultOptions, optionLabels, mask } from './prefs';
   import { toast, fail, errText } from './toast.svelte';
+  import PgToolsHint from './PgToolsHint.svelte';
   import Modal from './Modal.svelte';
 
   let {
@@ -258,7 +259,7 @@
   </header>
 
   {#if error}
-    <div class="banner" role="alert"><strong>Could not compare.</strong><span>{error}</span></div>
+    <div class="banner" role="alert"><strong>Could not compare.</strong><span>{error}</span><PgToolsHint {error} onready={compare} /></div>
   {:else if !compared}
     <div class="loading"><span class="spinner big"></span><span>Reading both sides…</span></div>
   {:else}

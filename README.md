@@ -51,16 +51,37 @@ The scripts download the latest [release](https://github.com/codejunction/tuskwr
 its SHA-256 checksum. They install the single `tuskwright` binary, which includes the web UI, into
 `~/.local/bin`; on Windows they use `%LOCALAPPDATA%\Programs\tuskwright` and add it to your PATH.
 
+**Run the same command again to upgrade.** It replaces the installed copy in place, even while it
+is running, and does nothing when you already have the latest version. When `pg_dump` is missing,
+the scripts offer to download the PostgreSQL client tools for Tuskwright (see
+[Requirements](#requirements)).
+
 | Variable | Effect |
 |---|---|
-| `TUSKWRIGHT_VERSION` | Install a given release, e.g. `v0.1.0` (default: latest) |
-| `TUSKWRIGHT_INSTALL` | Install into another folder |
+| `TUSKWRIGHT_VERSION` | Install a given release, e.g. `v0.1.1` (default: latest) |
+| `TUSKWRIGHT_INSTALL` | Install into another folder (default: where it is already installed) |
+| `TUSKWRIGHT_PG_TOOLS` | `1` downloads the PostgreSQL client tools when `pg_dump` is missing, `0` skips them (default: ask) |
+| `TUSKWRIGHT_FORCE` | `1` reinstalls when that version is already installed |
 
 **Desktop app.** Installers for Windows (`.msi`, `.exe`), macOS (`.dmg`) and Linux (`.AppImage`,
 `.deb`, `.rpm`) are attached to each [release](https://github.com/codejunction/tuskwright/releases/latest).
 
-**Requirements.** Reading a live database uses `pg_dump` from the PostgreSQL client tools, so it
-must be on your PATH, or set `TUSKWRIGHT_PG_DUMP` to its location. Files and dumps need nothing extra.
+### Requirements
+
+Reading a live database uses `pg_dump` from the PostgreSQL client tools. Files and dumps need
+nothing extra. Tuskwright looks for `pg_dump` in this order:
+
+1. `TUSKWRIGHT_PG_DUMP`, the path of a `pg_dump` you choose;
+2. its own copy of the client tools, from `tuskwright pg-tools --install`, the installer, or the
+   **Download client tools** button the app shows when `pg_dump` is missing;
+3. `pg_dump` on your PATH.
+
+Its own copy is a portable PostgreSQL 18 build from
+[theseus-rs/postgresql-binaries](https://github.com/theseus-rs/postgresql-binaries) (40–90 MB),
+checked against its SHA-256 and kept in Tuskwright's data folder: `%LOCALAPPDATA%\tuskwright\pg`,
+`~/Library/Application Support/tuskwright/pg` or `~/.local/share/tuskwright/pg`. It also includes
+`psql`, `pg_restore` and `pg_dumpall`, and the built-in terminal has them on its PATH.
+`tuskwright pg-tools` shows which `pg_dump` is in use.
 
 ## Quick start
 
@@ -168,6 +189,7 @@ tuskwright deploy ./my-project --db postgres://user@host/db --dry-run   # diff, 
 tuskwright apply  --db postgres://user@host/db migrate.sql              # run a script
 tuskwright check-danger migrate.sql                                     # list data-losing statements
 tuskwright serve  [--host 127.0.0.1] [--port 7070]                      # the UI in a browser
+tuskwright pg-tools [--install]                     # which pg_dump is used; download the client tools
 ```
 
 `deploy` refuses scripts with data-losing statements unless you pass `--allow`, and

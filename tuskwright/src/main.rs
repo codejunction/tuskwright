@@ -66,6 +66,15 @@ enum Cmd {
         #[arg(long, env = "TUSKWRIGHT_TOKEN")]
         token: Option<String>,
     },
+    /// Show which pg_dump Tuskwright uses; `--install` downloads the PostgreSQL client tools.
+    ///
+    /// The tools (pg_dump, psql, pg_restore, ...) go into Tuskwright's data folder and are used
+    /// when TUSKWRIGHT_PG_DUMP is not set. The terminal in the UI has them on its PATH.
+    PgTools {
+        /// Download (or download again) the portable PostgreSQL client tools.
+        #[arg(long)]
+        install: bool,
+    },
     /// List the data-losing statements in a script; exits 1 when there are any.
     CheckDanger {
         script: PathBuf,
@@ -208,6 +217,27 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Cmd::Serve { host, port, token } => {
             tuskwright::server::serve(std::net::SocketAddr::new(host, port), token)
                 .map_err(|e| e.to_string())?;
+        }
+        Cmd::PgTools { install } => {
+            use tuskwright::pgtools;
+            if install {
+                eprintln!(
+                    "Downloading the PostgreSQL {} client tools",
+                    pgtools::VERSION
+                );
+                let bin = pgtools::install(true)?;
+                eprintln!("Installed to {}", bin.display());
+            }
+            let s = pgtools::status();
+            match &s.version {
+                Some(v) => println!("{v} ({})", s.pg_dump),
+                None => {
+                    println!(
+                        "pg_dump not found. Run `tuskwright pg-tools --install` to download it."
+                    );
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
         }
         Cmd::CheckDanger { script, allow } => {
             let sql = std::fs::read_to_string(&script)

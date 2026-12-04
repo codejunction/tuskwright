@@ -79,6 +79,14 @@ pub fn open(dir: &str, cols: u16, rows: u16) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     let mut cmd = shell();
     cmd.cwd(dir);
+    // The downloaded PostgreSQL tools (psql, pg_dump, ...) come first on the shell's PATH.
+    if let Some(b) = crate::pgtools::bin() {
+        let rest = std::env::var_os("PATH").unwrap_or_default();
+        let paths = std::iter::once(b).chain(std::env::split_paths(&rest));
+        if let Ok(p) = std::env::join_paths(paths) {
+            cmd.env("PATH", p);
+        }
+    }
     let child = pair
         .slave
         .spawn_command(cmd)

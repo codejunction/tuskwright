@@ -11,10 +11,7 @@ pub fn is_url(s: &str) -> bool {
     s.starts_with("postgres://") || s.starts_with("postgresql://")
 }
 
-/// The `pg_dump` to run: `TUSKWRIGHT_PG_DUMP`, else `pg_dump` on PATH.
-fn pg_dump() -> String {
-    std::env::var("TUSKWRIGHT_PG_DUMP").unwrap_or_else(|_| "pg_dump".to_owned())
-}
+use crate::pgtools::pg_dump;
 
 /// A command that opens no console window (the desktop app has none to share).
 pub(crate) fn command(program: &str) -> Command {
@@ -28,18 +25,16 @@ pub(crate) fn command(program: &str) -> Command {
     c
 }
 
+/// The hint the UI looks for to offer the download (`tuskwright pg-tools --install`).
+pub const PG_DUMP_MISSING: &str = "Reading a database needs pg_dump: install the PostgreSQL client tools, run `tuskwright pg-tools --install`, or set TUSKWRIGHT_PG_DUMP";
+
 /// The schema of a live database as `pg_dump --schema-only` writes it, without psql
 /// meta-commands (`\restrict`, `\unrestrict`).
 pub fn dump_schema(url: &str) -> Result<String, Error> {
     let out = command(&pg_dump())
         .args(["--schema-only", "--no-password", "--dbname", url])
         .output()
-        .map_err(|e| {
-            Error::Load(format!(
-                "cannot run {}: {e} (set TUSKWRIGHT_PG_DUMP)",
-                pg_dump()
-            ))
-        })?;
+        .map_err(|e| Error::Load(format!("cannot run {}: {e}. {PG_DUMP_MISSING}", pg_dump())))?;
     if !out.status.success() {
         return Err(Error::Load(format!(
             "pg_dump failed: {}",

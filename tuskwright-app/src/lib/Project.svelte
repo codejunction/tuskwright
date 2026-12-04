@@ -14,6 +14,7 @@
   import Modal from './Modal.svelte';
   import SourceField from './SourceField.svelte';
   import Terminal from './Terminal.svelte';
+  import PgToolsHint from './PgToolsHint.svelte';
 
   let { dir, onclose }: { dir: string; onclose: () => void } = $props();
 
@@ -512,6 +513,7 @@
             <p class="hint"><span class="spinner"></span> Reading the schema…</p>
           {:else if dbError}
             <p class="hint err-text">{dbError}</p>
+            <div class="pg-hint"><PgToolsHint error={dbError} onready={loadDb} /></div>
           {:else}
             <ObjectTree files={dbObjects} active={current?.type === 'definition' ? current.path : null} onopen={openDefinition} label="Database objects">
               {#snippet actions(o)}
@@ -815,6 +817,7 @@
   .live span:last-child { font: 400 11px var(--mono); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dot-live { width: 7px; height: 7px; border-radius: 50%; background: var(--added); flex: none; }
   .dot-live.bad { background: var(--danger); }
+  .pg-hint { padding: 0 12px 8px; }
   .err-text { color: var(--danger) !important; white-space: pre-wrap; font-family: var(--mono); }
   .empty { padding: 24px 16px; color: var(--muted); display: grid; gap: 10px; justify-items: start; }
   .empty p { margin: 0; }

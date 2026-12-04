@@ -12,6 +12,7 @@ pub mod kinds;
 pub mod live;
 pub mod loader;
 pub mod model;
+pub mod pgtools;
 #[path = "../../utils-rs/src/port.rs"]
 #[allow(dead_code, clippy::all)]
 pub mod pgutils;

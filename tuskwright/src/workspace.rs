@@ -412,6 +412,10 @@ pub fn call(cmd: &str, a: Args) -> Option<Result<serde_json::Value, String>> {
         "gitSwitch" => crate::git::switch(&a.dir, &a.name).map(|t| json!({ "text": t })),
         "gitNewBranch" => crate::git::new_branch(&a.dir, &a.name).map(|t| json!({ "text": t })),
         "gitDiscard" => crate::git::discard(&a.dir, &a.path).map(|t| json!({ "text": t })),
+        "pgTools" => v(to_value(crate::pgtools::status())),
+        "pgToolsInstall" => {
+            crate::pgtools::install(false).and_then(|_| v(to_value(crate::pgtools::status())))
+        }
         "termOpen" => crate::terminal::open(&a.dir, a.cols, a.rows).map(|id| json!({ "id": id })),
         "termWrite" => crate::terminal::write(&a.id, &a.text).map(|_| json!({})),
         "termRead" => crate::terminal::read(&a.id).map(|(t, c)| json!({ "text": t, "closed": c })),

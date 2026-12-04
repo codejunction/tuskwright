@@ -85,8 +85,12 @@ export const api = {
   script: (ids: number[], options: Options) => call<Script>('script', { ids, options }),
   deploy: (sql: string) => call<unknown>('deploy', { sql }),
   updateProject: (ids: number[]) => call<{ files: number }>('updateProject', { ids }),
-  exportProject: (source: string, dir: string) => call<{ files: number }>('exportProject', { source, dir })
+  exportProject: (source: string, dir: string) => call<{ files: number }>('exportProject', { source, dir }),
+  /** Which pg_dump is used, and the download of the PostgreSQL client tools. */
+  pgTools: () => call<PgTools>('pgTools', {}, true),
+  pgToolsInstall: () => call<PgTools>('pgToolsInstall', {}, true)
 };
+export type PgTools = { pgDump: string; version: string | null; downloaded: boolean; available: string; canInstall: boolean };
 
 /** Project management (`tuskwright::workspace`). */
 const ws = <T,>(cmd: string, args: Record<string, string | number>) => call<T>(cmd, args, true);
