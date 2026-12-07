@@ -5,6 +5,7 @@
   import { git, type Branches, type Commit, type GitStatus } from './api';
   import { toast, fail } from './toast.svelte';
   import Modal from './Modal.svelte';
+  import Select from './Select.svelte';
 
   let {
     dir,
@@ -67,10 +68,7 @@
     if (await act('commit', () => git.commit(dir, message.trim()), 'Committed')) message = '';
   }
 
-  async function pickBranch(e: Event) {
-    const sel = e.currentTarget as HTMLSelectElement;
-    const name = sel.value;
-    sel.value = branches?.current ?? '';
+  async function pickBranch(name: string) {
     if (name === '+new') newBranch = '';
     else if (name && name !== branches?.current) await act('switch', () => git.switch(dir, name), `Switched to ${name}`, true);
   }
@@ -104,14 +102,22 @@
     <div class="branch">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v12M18 9a9 9 0 0 1-9 9M21 6a3 3 0 1 1-6 0a3 3 0 1 1 6 0M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0" /></svg>
       {#if branches && (branches.local.length || branches.remote.length)}
-        <select class="branch-pick" value={branches.current} onchange={pickBranch} disabled={!!busy} aria-label="Branch" title="Switch branch">
-          {#if !branches.current}<option value="">{status.branch || 'detached'}</option>{/if}
-          {#each branches.local as b (b)}<option value={b}>{b}</option>{/each}
-          {#if branches.remote.length}
-            <optgroup label="Remote">{#each branches.remote as b (b)}<option value={b}>{b}</option>{/each}</optgroup>
-          {/if}
-          <option value="+new">+ New branch…</option>
-        </select>
+        <span class="branch-pick" title="Switch branch">
+          <Select
+            label="Branch"
+            bare
+            controlled
+            disabled={!!busy}
+            value={branches.current}
+            options={[
+              ...(branches.current ? [] : [{ value: '', label: status.branch || 'detached' }]),
+              ...branches.local.map((b) => ({ value: b, label: b })),
+              ...branches.remote.map((b) => ({ value: b, label: b, group: 'Remote' })),
+              { value: '+new', label: '+ New branch…', action: true }
+            ]}
+            onchange={pickBranch}
+          />
+        </span>
       {:else}
         <strong>{status.branch || 'no branch'}</strong>
         <button class="btn ghost small" onclick={() => (newBranch = '')} title="Create a branch">+ Branch</button>
@@ -201,9 +207,7 @@
   .empty p { margin: 0; }
   .branch { display: flex; align-items: center; gap: 6px; padding: 10px 8px 6px 12px; font-size: 12.5px; }
   .branch svg { width: 15px; height: 15px; fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; flex: none; }
-  .branch-pick { min-width: 0; max-width: 150px; height: 26px; padding: 0 4px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text); font-family: inherit; font-size: 12.5px; font-weight: 600; outline: 0; }
-  .branch-pick:hover, .branch-pick:focus { border-color: var(--border); background: var(--bg); }
-  .branch-pick option, .branch-pick optgroup { background: var(--surface); font-weight: 400; }
+  .branch-pick { display: inline-flex; min-width: 0; max-width: 150px; }
   .new-branch { display: flex; gap: 6px; padding: 0 10px 6px; }
   .new-branch input { flex: 1; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--accent); border-radius: 6px; background: var(--bg); color: var(--text); font: 12.5px var(--mono); outline: 0; }
   .tiny { height: 20px; padding: 0 6px; font-size: 11px; text-transform: none; letter-spacing: 0; font-weight: 500; }

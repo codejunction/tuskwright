@@ -201,6 +201,27 @@ export const data = {
   stop: (id: string) => ws<object>('dataStop', { id })
 };
 
+export type AgentOption = { optionId: string; name: string; kind: string };
+export type AgentEvent = {
+  type: 'ready' | 'text' | 'tool' | 'ask' | 'done' | 'exit';
+  text?: string | null;
+  id?: string;
+  title?: string | null;
+  status?: string | null;
+  key?: string;
+  options?: AgentOption[];
+  error?: string | null;
+};
+/** An AI assistant (Devin or Claude Code) in a project folder (`tuskwright::agent`), read by long polling. */
+export const agent = {
+  start: (dir: string, kind: string) => ws<{ id: string }>('agentStart', { dir, kind }).then((r) => r.id),
+  send: (id: string, text: string) => ws<object>('agentSend', { id, text }),
+  read: (id: string) => ws<{ events: AgentEvent[]; closed: boolean }>('agentRead', { id }),
+  answer: (id: string, key: string, option: string) => ws<object>('agentAnswer', { id, key, option }),
+  cancel: (id: string) => ws<object>('agentCancel', { id }),
+  close: (id: string) => ws<object>('agentClose', { id })
+};
+
 /** A shell in a folder (`tuskwright::terminal`), read by long polling. */
 export const term = {
   open: (dir: string, cols: number, rows: number) => ws<{ id: string }>('termOpen', { dir, cols, rows }).then((r) => r.id),

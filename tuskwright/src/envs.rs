@@ -208,6 +208,44 @@ pub fn current_commit(dir: &str, env: &str) -> Option<String> {
     commit_of(dir, deployments(dir, env).ok()?.first()?)
 }
 
+/// `last deployed: <record> (commit c), up to date` or `nothing deployed yet`.
+pub fn summary(dir: &str, env: &str, head: Option<&str>) -> Result<String, String> {
+    let Some(d) = deployments(dir, env)?.into_iter().next() else {
+        return Ok("nothing deployed yet".into());
+    };
+    let commit = commit_of(dir, &d);
+    let behind = match (&commit, head) {
+        (Some(c), Some(h)) => match crate::git::behind(dir, c, h) {
+            Some(0) => ", up to date".to_owned(),
+            Some(n) => format!(", {n} commit(s) behind"),
+            None => String::new(),
+        },
+        _ => String::new(),
+    };
+    let commit = commit.map(|c| format!(" (commit {c})")).unwrap_or_default();
+    Ok(format!("last deployed: {d}{commit}{behind}"))
+}
+
+/// Changes made in `env` by hand since its last snapshot, as `changed TABLE s.t` lines.
+pub fn drift(dir: &str, env: &str, url: &str) -> Result<Vec<String>, String> {
+    let Some(snap) = snapshots(dir, env)?.into_iter().next() else {
+        return Err(format!(
+            "{env} has no snapshot yet: deploy to it with Tuskwright first"
+        ));
+    };
+    // The snapshot is A, the database B: "added" means added by hand.
+    Ok(crate::workspace::drift_nodes(dir, &snap, url)?
+        .into_iter()
+        .map(|n| {
+            let name = n
+                .schema
+                .map(|s| format!("{s}.{}", n.name))
+                .unwrap_or(n.name);
+            format!("{} {} {name}", n.change, n.kind)
+        })
+        .collect())
+}
+
 /// Keeps the schema an environment had before its first deployment.
 pub fn ensure_baseline(dir: &str, env: &str, url: &str) -> Result<(), String> {
     if snapshots(dir, env)?.is_empty() {

@@ -17,6 +17,8 @@
   import { jobs, migrating, stopJob, recordDeployment as record, ofEnv, stampOf } from './job.svelte';
   import EnvEditor from './EnvEditor.svelte';
   import SchemaDocs from './SchemaDocs.svelte';
+  import AgentChat from './AgentChat.svelte';
+  import Select from './Select.svelte';
   import { loadEnvs, saveEnvs, defaultEnvs, envProblem, type Env } from './envs';
 
   let { dir, onclose }: { dir: string; onclose: () => void } = $props();
@@ -477,6 +479,13 @@
 
   // ---------------------------------------------------------------- terminal
   let canTerminal = $state(false);
+  // The assistant stays mounted once opened, so closing the panel keeps the conversation.
+  let assistantOpen = $state(false);
+  let assistantUsed = $state(false);
+  function toggleAssistant() {
+    assistantOpen = !assistantOpen;
+    assistantUsed = true;
+  }
   onMount(() => {
     api.info().then((i) => (canTerminal = !!i.terminal), () => {});
   });
@@ -545,23 +554,18 @@
       {#if building}<span class="spinner"></span>{/if} Build
     </button>
     <button class="btn" onclick={openDocs} title="Schema docs and an ER diagram of the project">Docs</button>
+    {#if canTerminal}<button class="btn" class:on={assistantOpen} onclick={toggleAssistant} title="Ask Claude Code or Devin to find and change things in this project">Assistant</button>{/if}
     <div class="target">
       <svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2" /><path d="M2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9" /></svg>
       {#if targets.length}
-        <select
-          aria-label="Environment"
-          value={target?.name}
-          onchange={(e) => {
-            const v = (e.currentTarget as HTMLSelectElement).value;
-            if (v === '\u0000edit') {
-              (e.currentTarget as HTMLSelectElement).value = target?.name ?? '';
-              manage();
-            } else selectTarget(v);
-          }}
-        >
-          {#each targets as t (t.name)}<option value={t.name}>{t.name}</option>{/each}
-          <option value={'\u0000edit'}>Edit environments…</option>
-        </select>
+        <Select
+          label="Environment"
+          bare
+          controlled
+          value={target?.name ?? ''}
+          options={[...targets.map((t) => ({ value: t.name, label: t.name })), { value: '\u0000edit', label: 'Edit environments…', action: true }]}
+          onchange={(v) => (v === '\u0000edit' ? manage() : selectTarget(v))}
+        />
       {:else}
         <button class="link" onclick={() => manage()}>Set up environments</button>
       {/if}
@@ -570,7 +574,7 @@
     <button class="btn primary" onclick={publish} title="Compare the project with the target and deploy the differences">Publish</button>
   </header>
 
-  <div class="body">
+  <div class="body" class:with-assistant={assistantOpen}>
     <nav class="activity" aria-label="Views">
       {#each [['explorer', 'Project', 'M3 4.5h6l1.5 2H21v13H3z'], ['envs', 'Environments', 'M5 3.5h14v5H5zM5 15.5h14v5H5zM12 8.5v7M9.5 13l2.5 2.5 2.5-2.5'], ['database', 'Database', 'M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3'], ['git', 'Source control', 'M6 3v12M18 9a9 9 0 0 1-9 9M21 6a3 3 0 1 1-6 0a3 3 0 1 1 6 0M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0'], ['history', 'History', 'M12 7v5l3 2M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5M3.5 4v4.5H8']] as [id, label, d] (id)}
         <button class:on={activity === id} title={label} aria-label={label} aria-pressed={activity === id} onclick={() => (activity = id as Activity)}>
@@ -873,6 +877,11 @@
         </div>
       {/if}
     </section>
+    {#if assistantUsed}
+      <aside class="assistant" hidden={!assistantOpen}>
+        <AgentChat {dir} onchanged={reloadFromDisk} onclose={() => (assistantOpen = false)} />
+      </aside>
+    {/if}
   </div>
   <footer class="status-strip">
     {#if build}
@@ -943,21 +952,17 @@
     <div class="grid2">
       <label class="plain">
         <span>Type</span>
-        <select bind:value={newKind}>
-          <optgroup label="Objects">
-            {#each objectKinds as k (k)}<option value={k}>{sentence(k)}</option>{/each}
-          </optgroup>
-          <optgroup label="On a table or view">
-            {#each childKinds as k (k)}<option value={k}>{sentence(k)}</option>{/each}
-          </optgroup>
-        </select>
+        <Select
+          bind:value={newKind}
+          label="Type"
+          wide
+          options={[...objectKinds.map((k) => ({ value: k, label: sentence(k), group: 'Objects' })), ...childKinds.map((k) => ({ value: k, label: sentence(k), group: 'On a table or view' }))]}
+        />
       </label>
       {#if isChild}
         <label class="plain">
           <span>Table or view</span>
-          <select bind:value={newOn}>
-            {#each relations as r (r.path)}<option value={r.path}>{r.schema}.{r.name}</option>{/each}
-          </select>
+          <Select bind:value={newOn} label="Table or view" wide options={relations.map((r) => ({ value: r.path, label: `${r.schema}.${r.name}` }))} />
         </label>
       {:else if needsSchema}
         <label class="plain">
@@ -1008,11 +1013,13 @@
   .proj span { font: 11px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40vw; }
   .grow { flex: 1; }
   .target { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px 0 10px; border: 1px solid var(--border); border-radius: 7px; color: var(--accent); }
-  .target select { border: 0; background: transparent; color: var(--text); height: 28px; outline: 0; max-width: 180px; }
-  .target select option { background: var(--surface); }
+  .target :global(.trigger) { max-width: 180px; font-weight: 500; }
   .link { border: 0; background: none; color: var(--accent); font-size: 12.5px; padding: 0 6px; }
 
   .body { display: grid; grid-template-columns: 44px minmax(220px, 300px) 1fr; flex: 1; min-height: 0; }
+  .body.with-assistant { grid-template-columns: 44px minmax(220px, 300px) 1fr minmax(300px, 400px); }
+  .assistant { min-width: 0; min-height: 0; background: var(--surface); border-left: 1px solid var(--border); }
+  .assistant[hidden] { display: none; }
   .activity { display: flex; flex-direction: column; gap: 2px; padding: 6px 4px; background: var(--surface-2); border-right: 1px solid var(--border); }
   .activity button { width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--muted); position: relative; }
   .activity button:hover { color: var(--text); background: var(--hover); }
@@ -1092,8 +1099,9 @@
 
   .plain { display: grid; gap: 4px; }
   .plain span { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-  .plain input, .plain select { height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font: 12.5px var(--mono); outline: 0; }
-  .plain input:focus, .plain select:focus { border-color: var(--accent); }
+  .plain :global(.trigger) { --h: 34px; font-weight: 400; }
+  .plain input { height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font: 12.5px var(--mono); outline: 0; }
+  .plain input:focus { border-color: var(--accent); }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   code { font: 12px var(--mono); color: var(--text); }
   .danger-fill { background: var(--danger) !important; border-color: var(--danger) !important; color: #fff !important; }

@@ -101,6 +101,20 @@ enum Cmd {
         #[arg(long)]
         title: Option<String>,
     },
+    /// Serve a project to an AI agent (Devin CLI, Claude Code, Codex, Cursor…) over MCP on stdio.
+    ///
+    /// The agent reads, builds, compares, writes docs and runs read-only queries; it edits only
+    /// the project's .sql files, so its changes are git changes you review. It never deploys.
+    /// Example: devin mcp add tuskwright -- tuskwright mcp ./shop
+    Mcp {
+        project: String,
+        /// An environment the agent may connect to; repeat for more. Default: all but the last.
+        #[arg(long = "env")]
+        envs: Vec<String>,
+        /// No file changes: the agent only reads, compares and queries.
+        #[arg(long)]
+        read_only: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -362,18 +376,7 @@ fn env_deploy(
     let mut losses = danger::losses(&script)?;
     danger::count_rows(&url, &mut losses);
     for l in &losses {
-        let rows = match l.rows {
-            Some(n) if n > danger::COUNT_LIMIT => {
-                format!(": over {} rows hold data", danger::COUNT_LIMIT)
-            }
-            Some(n) => format!(": {n} row(s) hold data"),
-            None => String::new(),
-        };
-        eprintln!(
-            "loses data: {} {}{rows}",
-            l.danger.replacen('_', " ", 1),
-            l.object
-        );
+        eprintln!("loses data: {l}");
     }
     let dangers = danger::check(&script, &allowed(&run.allow)?)?;
     if !dangers.is_empty() {
@@ -416,22 +419,7 @@ fn env_cmd(cmd: EnvCmd) -> Result<ExitCode, String> {
                     e.url.clone()
                 };
                 println!("{}  {url}", e.name);
-                match envs::deployments(&dir, &e.name)?.first() {
-                    Some(d) => {
-                        let commit = envs::commit_of(&dir, d);
-                        let behind = match (&commit, &head) {
-                            (Some(c), Some(h)) => match tuskwright::git::behind(&dir, c, h) {
-                                Some(0) => ", up to date".to_owned(),
-                                Some(n) => format!(", {n} commit(s) behind"),
-                                None => String::new(),
-                            },
-                            _ => String::new(),
-                        };
-                        let commit = commit.map(|c| format!(" (commit {c})")).unwrap_or_default();
-                        println!("  last deployed: {d}{commit}{behind}");
-                    }
-                    None => println!("  nothing deployed yet"),
-                }
+                println!("  {}", envs::summary(&dir, &e.name, head.as_deref())?);
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -491,27 +479,17 @@ fn env_cmd(cmd: EnvCmd) -> Result<ExitCode, String> {
         }
         EnvCmd::Drift { project: dir, env } => {
             let e = envs::find(&envs::load(&dir)?, &env)?;
-            let Some(snap) = envs::snapshots(&dir, &e.name)?.into_iter().next() else {
-                return Err(format!(
-                    "{env} has no snapshot yet: deploy to it with Tuskwright first"
-                ));
-            };
-            let nodes = tuskwright::workspace::drift_nodes(&dir, &snap, &envs::connect_url(&e)?)?;
-            if nodes.is_empty() {
+            let changes = envs::drift(&dir, &e.name, &envs::connect_url(&e)?)?;
+            if changes.is_empty() {
                 println!("{env} matches its last deployment");
                 return Ok(ExitCode::SUCCESS);
             }
             println!(
                 "{env} has {} change(s) made outside Tuskwright since its last deployment:",
-                nodes.len()
+                changes.len()
             );
-            for n in nodes {
-                // The snapshot is A, the database B: "added" means added by hand.
-                let name = n
-                    .schema
-                    .map(|s| format!("{s}.{}", n.name))
-                    .unwrap_or(n.name);
-                println!("  {} {} {name}", n.change, n.kind);
+            for c in changes {
+                println!("  {c}");
             }
             eprintln!("undo them: tuskwright env rollback {dir} {env} --before now");
             Ok(ExitCode::FAILURE)
@@ -689,6 +667,11 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             }
         }
         Cmd::Env { cmd } => return env_cmd(cmd),
+        Cmd::Mcp {
+            project: dir,
+            envs,
+            read_only,
+        } => tuskwright::mcp::Guard::new(&dir, envs, read_only)?.serve()?,
         Cmd::Docs { source, title } => {
             let db = tuskwright::load_source(&source, &Settings::default())
                 .map_err(|e| e.to_string())?;

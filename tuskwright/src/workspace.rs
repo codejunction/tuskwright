@@ -422,8 +422,11 @@ pub struct Args {
     /// Commits to compare (`gitBehind`).
     pub from: String,
     pub to: String,
-    /// A running query or a terminal.
+    /// A running query, a terminal or an assistant.
     pub id: String,
+    /// An assistant's permission question and the option chosen.
+    pub key: String,
+    pub option: String,
     pub cols: u16,
     pub rows: u16,
     /// A data migration: `{ plan, sql }`, and `source` and `target` to run it.
@@ -480,6 +483,15 @@ pub fn call(cmd: &str, a: Args) -> Option<Result<serde_json::Value, String>> {
         "termWrite" => crate::terminal::write(&a.id, &a.text).map(|_| json!({})),
         "termRead" => crate::terminal::read(&a.id).map(|(t, c)| json!({ "text": t, "closed": c })),
         "termResize" => crate::terminal::resize(&a.id, a.cols, a.rows).map(|_| json!({})),
+        "agentStart" => crate::agent::start(&a.dir, &a.kind).map(|id| json!({ "id": id })),
+        "agentSend" => crate::agent::send(&a.id, &a.text).map(|_| json!({})),
+        "agentRead" => crate::agent::read(&a.id).map(|(e, c)| json!({ "events": e, "closed": c })),
+        "agentAnswer" => crate::agent::answer(&a.id, &a.key, &a.option).map(|_| json!({})),
+        "agentCancel" => crate::agent::cancel(&a.id).map(|_| json!({})),
+        "agentClose" => {
+            crate::agent::close(&a.id);
+            Ok(json!({}))
+        }
         "termClose" => {
             crate::terminal::close(&a.id);
             Ok(json!({}))

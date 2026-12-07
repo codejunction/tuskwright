@@ -271,6 +271,7 @@ tuskwright apply  --db postgres://user@host/db migrate.sql              # run a 
 tuskwright check-danger migrate.sql                                     # list data-losing statements
 tuskwright docs   ./my-project > SCHEMA.md                              # schema docs with an ER diagram
 tuskwright serve  [--host 127.0.0.1] [--port 7070]                      # the UI in a browser
+tuskwright mcp    ./my-project                                          # the project as tools for an AI agent
 tuskwright pg-tools [--install]                     # which pg_dump is used; download the client tools
 ```
 
@@ -321,6 +322,53 @@ jobs:
           git config user.name ci && git config user.email ci@users.noreply.github.com
           git add .tuskwright && git commit -m "Deployed to staging" && git push
 ```
+
+### Assistant (Claude Code and Devin)
+
+**Assistant** in a project's header opens a chat with Claude Code or Devin, run from the
+`claude` or `devin` command on your computer with your own sign-in. The agent works in the
+project folder and gets Tuskwright's tools (below) without any setup:
+
+- Tuskwright's tools run without asking: they carry their own guardrails.
+- Anything else the agent wants to do (a shell command, a file outside the project's SQL
+  files) is asked in the chat first: **Allow**, allow for this session, or **Reject**. Options
+  that would stop the agent asking for good are not offered.
+- When a turn ends, the project's files and git changes reload, so you can review what changed.
+- **Stop** ends the current turn; **New chat** starts over.
+
+The assistant runs programs on your computer, so like the terminal it is only offered in the
+desktop app and when `tuskwright serve` listens on this machine only.
+
+### AI agents (MCP)
+
+`tuskwright mcp` serves a project to an AI agent over MCP: Devin CLI, Claude Code, Codex,
+Cursor or any other MCP client. The agent can find things and make changes in the project,
+within guardrails Tuskwright enforces itself, whatever the agent's own settings are:
+
+- It reads the project, builds it, writes schema docs, shows the migration script an
+  environment would get (with the rows each data-losing statement would lose), and checks an
+  environment for changes made by hand.
+- It runs one `SELECT`, `EXPLAIN` or `SHOW` at a time, in a read-only transaction, with a
+  10 second limit and the first 200 rows.
+- It changes only the project's `.sql` files, so every change is a git change you review.
+  `--read-only` takes that away too.
+- It never deploys, promotes or rolls back. You do that, in the app or with `tuskwright env`.
+- It connects only to the environments you give it with `--env` (default: all but the last,
+  so not prod) and never sees a password; connections come from the project and the variables
+  of [`tuskwright env`](#environments-from-the-command-line).
+- Every call is logged in `.tuskwright/agent-log.jsonl`.
+
+```sh
+devin mcp add tuskwright -- tuskwright mcp ./my-project            # Devin CLI
+claude mcp add tuskwright -- tuskwright mcp ./my-project           # Claude Code
+tuskwright mcp ./my-project --env develop --read-only              # only develop, no edits
+```
+
+Devin asks before every MCP call; to let it use Tuskwright's tools without asking, add
+`{"permissions": {"allow": ["mcp__tuskwright__*"]}}` to the project's `.devin/config.json`.
+Read-only transactions stop writes in that database, but not functions that reach outside it
+(`dblink`, `pg_terminate_backend`); for those, give the agent a read-only role with
+`TUSKWRIGHT_<ENV>_URL`.
 
 ## Compatibility
 

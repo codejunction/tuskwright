@@ -93,6 +93,18 @@ pub struct Loss {
     column: Option<String>,
 }
 
+impl std::fmt::Display for Loss {
+    /// `DROP COLUMN s.t.c: 3 row(s) hold data`
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}", self.danger.replacen('_', " ", 1), self.object)?;
+        match self.rows {
+            Some(n) if n > COUNT_LIMIT => write!(f, ": over {COUNT_LIMIT} rows hold data"),
+            Some(n) => write!(f, ": {n} row(s) hold data"),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Rows are counted up to this many (and one more, meaning "more than").
 pub const COUNT_LIMIT: u64 = 1_000_000;
 

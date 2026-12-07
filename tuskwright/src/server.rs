@@ -116,9 +116,9 @@ async fn run(st: &Shared, cmd: &str, body: Value) -> Result<Value, Response> {
         "info" => Ok(
             json!({ "mode": "web", "version": env!("CARGO_PKG_VERSION"), "terminal": st.terminal }),
         ),
-        _ if cmd.starts_with("term") && !st.terminal => Err(error(
+        _ if (cmd.starts_with("term") || cmd.starts_with("agent")) && !st.terminal => Err(error(
             StatusCode::FORBIDDEN,
-            "the terminal is only available when `tuskwright serve` listens on this machine only",
+            "the terminal and the assistant are only available when `tuskwright serve` listens on this machine only",
         )),
         _ if !matches!(
             cmd,

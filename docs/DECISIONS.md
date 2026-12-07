@@ -107,6 +107,48 @@ Decision: The project workspace gets an activity bar: Project (files), Database,
 - New-object templates are placed by loading them and asking the project's folder rules (`structure.properties` included); child objects are appended to the table's file.
 Consequences: everything goes through `workspace::call`, so both shells get it with no shell changes. No DB-side migration table: it would show up as a difference on every compare.
 
+## ADR-027: The assistant chat: Claude Code and Devin in the app
+
+**Context.** The user asked for a chat panel in the app, with Claude Code as well as Devin.
+
+**Decision.** `agent.rs` runs the user's own `devin acp` (ACP, JSON-RPC over stdio) or
+`claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool
+stdio` (Claude Code's SDK protocol: `can_use_tool` control requests answered by the host) in
+the project folder. Both hand the agent `tuskwright mcp <project>` (ACP's `session/new`
+`mcpServers`, Claude's `--mcp-config`); the desktop app answers `<app> mcp <project>` itself.
+Both protocols become one event stream (`ready`, `text`, `tool`, `ask`, `done`, `exit`) read by
+long polling, like the terminal, through `agentStart/Send/Read/Answer/Cancel/Close`.
+Permission requests for `mcp__tuskwright__*` tools are allowed by the client (the server has
+the guardrails); every other request goes to the user. ACP options are cut to allow once,
+allow for the session and reject, so the chat never writes "always" rules into the agent's
+settings or switches it to a mode that stops asking. The web server offers the assistant only
+when it offers the terminal (listening on loopback).
+
+**Consequences.** Two protocols for two agents, no npm adapter to install. Other ACP agents
+(Gemini CLI, Zed's adapters) would need one more `Kind::Acp` command. Devin's default mode
+edits files in the workspace without asking; edits show as git changes. The agent sees the
+user's other MCP servers and settings, as in its own terminal.
+
+## ADR-026: An AI agent through MCP, with guardrails
+
+**Context.** The user asked for Devin CLI as an assistant "for helping in finding and doing
+things, of course with guardrails", and to build it with the proposed guardrails.
+
+**Decision.** `tuskwright mcp <project>` is an MCP server on stdio (JSON-RPC by hand on
+`serde_json`, no SDK), so any agent can use it. The guardrails are in the server, not in the
+agent's settings: tools read, build, compare (script plus row counts of what it would lose),
+check drift, write docs and run one SELECT/EXPLAIN/SHOW (checked with `pg_query`) in a
+`BEGIN READ ONLY` transaction with a 10 s statement timeout. Writes are limited to the project's
+`.sql` files outside dot folders, followed by a build, so every change is a git change a person
+reviews; `--read-only` removes them. There is no deploy, promote or rollback tool: a person
+does those. The agent may connect to the environments given with `--env`, by default all but
+the last. Connections come from `envs::connect_url`, and any URL in a reply is masked. Every
+call is appended to `.tuskwright/agent-log.jsonl`.
+
+**Consequences.** An in-app chat (ACP, as Zed hosts Devin) can come later on the same tools.
+A read-only transaction does not stop functions that act outside the database (`dblink`,
+`pg_terminate_backend`); the README says to use a read-only role for that.
+
 ## ADR-025: Environments on the command line
 
 **Context.** The user asked for the CLI support proposed earlier: deploy and promote by

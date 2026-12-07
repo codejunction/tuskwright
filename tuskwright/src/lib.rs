@@ -1,6 +1,7 @@
 //! Tuskwright: PostgreSQL schema-as-code. A Rust port of pgCodeKeeper's core
 //! (Apache-2.0, TAXTELECOM LLC); see `rust/DECISIONS.md`.
 
+pub mod agent;
 pub mod convert;
 pub mod danger;
 pub mod datamove;
@@ -14,6 +15,7 @@ pub mod java;
 pub mod kinds;
 pub mod live;
 pub mod loader;
+pub mod mcp;
 pub mod model;
 pub mod pgtools;
 #[path = "../../utils-rs/src/port.rs"]

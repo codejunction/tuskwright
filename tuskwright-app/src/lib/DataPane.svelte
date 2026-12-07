@@ -10,6 +10,7 @@
   import { load, store, mask, isUrl } from './prefs';
   import { toast, fail, errText } from './toast.svelte';
   import Modal from './Modal.svelte';
+  import Select from './Select.svelte';
 
   let {
     target,
@@ -160,11 +161,12 @@
   <div class="source">
     <label class="field">
       <span>Copy rows from</span>
-      <select bind:value={choice} disabled={running} aria-label="Data source">
-        <option value="">No data copy (schema only)</option>
-        {#each sources as s (s.url)}<option value={s.url}>{s.name}</option>{/each}
-        <option value="other">Another database…</option>
-      </select>
+      <Select
+        bind:value={choice}
+        disabled={running}
+        label="Data source"
+        options={[{ value: '', label: 'No data copy (schema only)' }, ...sources.map((s) => ({ value: s.url, label: s.name })), { value: 'other', label: 'Another database…' }]}
+      />
     </label>
     {#if choice === 'other'}
       <input class="url" placeholder="postgres://user@host/db" bind:value={other} disabled={running} aria-label="Source database URL" />
@@ -301,7 +303,8 @@
   .data { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
   .source, .knobs, .summary, .phases { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .field { display: flex; align-items: center; gap: 8px; font-weight: 600; }
-  select, .url, .knobs input[type='number'] {
+  .field :global(.trigger) { --h: 30px; font-weight: 400; }
+  .url, .knobs input[type='number'] {
     height: 30px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text);
   }
   .url { width: 320px; font: 12px var(--mono); }
