@@ -20,7 +20,7 @@
   .dialog {
     width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; padding: 22px 24px;
     background: var(--surface); border-radius: 14px; border: 1px solid var(--border); box-shadow: var(--shadow);
-    display: grid; gap: 12px;
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow-wrap: anywhere;
   }
   .dialog.wide { width: min(680px, calc(100vw - 32px)); }
   h2 { margin: 0; font-size: 17px; }

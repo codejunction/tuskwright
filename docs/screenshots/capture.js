@@ -53,6 +53,13 @@ INSERT INTO sales.product (sku, title, price) VALUES
   });
   if (seed.error) throw new Error(seed.error);
   await api('exportProject', { source: DB, dir: DIR });
+  // Environments: develop is the demo database, staging gets a new one in the data scene, prod
+  // has no connection yet.
+  await api('writeFile', {
+    dir: DIR,
+    path: '.tuskwright/environments.json',
+    text: JSON.stringify({ environments: [{ name: 'develop', url: DB }, { name: 'staging', url: `${DB}_new` }, { name: 'prod', url: '' }] }, null, 2) + String.fromCharCode(10)
+  });
   await api('gitInit', { dir: DIR });
   await api('gitCommit', { dir: DIR, text: 'Import schema from the shop database' });
   const table = 'SCHEMA/sales/TABLE/customer.sql';
@@ -91,7 +98,6 @@ ALTER VIEW sales.top_customers OWNER TO postgres;
       set('tw.projects', [dir]);
       set('tw.lastProject', null);
       set('tw.activity', 'explorer');
-      set(`tw.targets:${dir}`, [{ name: 'staging', url: db }, { name: 'new', url: db + '_new' }]);
       if (token) sessionStorage.setItem('tuskwright-token', token);
     },
     [DIR, DB]
@@ -153,7 +159,7 @@ GROUP BY c.name;`);
   await page.locator('.change', { hasText: 'customer.sql' }).hover();
   await shot('git');
 
-  // ---- data migration: publish to an empty database with the rows of staging
+  // ---- environments and promotion: develop's schema and rows into an empty staging
   const sql = async (target, text) => {
     const r = await api('runQuery', { target, text });
     if (r.error) throw new Error(r.error);
@@ -163,10 +169,12 @@ GROUP BY c.name;`);
   await sql(DB, `INSERT INTO sales.orders (customer_id, total, created)
     SELECT 1 + g % 7, (g % 500) + 0.99, now() - g * interval '1 minute' FROM generate_series(1, 600000) g;
     ANALYZE sales.orders, sales.customer, sales.product;`);
-  await page.getByLabel('Target database').selectOption({ label: 'new' });
-  await page.getByRole('button', { name: 'Publish', exact: true }).click();
-  await page.locator('nav.tabs button', { hasText: 'Data' }).click();
-  await page.getByLabel('Data source').selectOption({ label: 'staging' });
+  await page.getByRole('button', { name: 'Environments', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await shot('environments');
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Promote to staging' }).click();
+  await page.getByRole('radio', { name: 'Schema and data' }).click();
   await page.locator('.summary').waitFor({ timeout: 30000 });
   await page.locator('.knobs input[type=number]').nth(1).fill('20000');
   await page.getByRole('button', { name: 'Plan again' }).click();
@@ -187,5 +195,5 @@ GROUP BY c.name;`);
     .catch(() => {});
   await page.screenshot({ path: `${OUT}/data.png` });
   await page.getByText('Back to the plan').waitFor({ timeout: 60000 });
-  return 'captured home, editor, publish-light, publish-dark, script, query, git, data';
+  return 'captured home, editor, publish-light, publish-dark, script, query, git, environments, data';
 }

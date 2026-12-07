@@ -5,6 +5,8 @@
   import Modal from './Modal.svelte';
   import PgToolsHint from './PgToolsHint.svelte';
   import SourceField from './SourceField.svelte';
+  import EnvEditor from './EnvEditor.svelte';
+  import { defaultEnvs, saveEnvs, envProblem, type Env } from './envs';
 
   let { onopen, oncompare }: { onopen: (dir: string) => void; oncompare: () => void } = $props();
 
@@ -43,11 +45,15 @@
   let dir = $state('');
   let busy = $state(false);
   const sources = load<string[]>('tw.recent', []);
+  /** The project's environments, in promotion order (ADR-022). */
+  let envs = $state<Env[]>(defaultEnvs());
+  const envError = $derived(envProblem(envs));
 
   function newProject(start: 'database' | 'empty') {
     from = start;
     source = sources.find(isUrl) ?? '';
     dir = '';
+    envs = defaultEnvs();
     creating = true;
   }
 
@@ -67,6 +73,9 @@
         const r = await api.exportProject(source.trim(), dir.trim());
         toast(`Project created with ${r.files} files`);
       }
+      // The first environment is the database the project came from, unless set.
+      if (from === 'database' && envs[0] && !envs[0].url.trim()) envs[0].url = source.trim();
+      await saveEnvs(dir.trim(), envs);
       creating = false;
       onopen(dir.trim());
     } catch (e) {
@@ -133,7 +142,7 @@
 </div>
 
 {#if creating}
-  <Modal title="New project" onclose={() => (creating = false)}>
+  <Modal title="New project" wide onclose={() => (creating = false)}>
     <div class="seg" role="radiogroup" aria-label="Start from">
       <button class:on={from === 'database'} onclick={() => (from = 'database')}>From a database</button>
       <button class:on={from === 'empty'} onclick={() => (from = 'empty')}>Empty</button>
@@ -150,9 +159,15 @@
         {#if isDesktop}<button class="btn" type="button" onclick={browseDir}>Browse…</button>{/if}
       </div>
     </label>
+    <div class="plain">
+      <span>Environments</span>
+      <EnvEditor bind:envs />
+      {#if from === 'database'}<p class="hint">The first one is the database above unless you give it a connection.</p>{/if}
+    </div>
     {#snippet foot()}
+      {#if envError}<span class="err">{envError}</span>{/if}
       <button class="btn" onclick={() => (creating = false)}>Cancel</button>
-      <button class="btn primary" disabled={busy || !dir.trim() || (from === 'database' && !source.trim())} onclick={create}>
+      <button class="btn primary" disabled={busy || !!envError || !dir.trim() || (from === 'database' && !source.trim())} onclick={create}>
         {busy ? 'Creating…' : 'Create project'}
       </button>
     {/snippet}
@@ -196,4 +211,6 @@
   .plain { display: grid; gap: 4px; }
   .plain span { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
   .row-input { display: flex; gap: 6px; }
+  .hint { font-size: 12px; }
+  .err { color: var(--danger); font-size: 12.5px; margin-right: auto; align-self: center; }
 </style>

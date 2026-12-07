@@ -6,7 +6,7 @@ import { mask } from './prefs';
 import { toast, fail } from './toast.svelte';
 
 /** Where to record the deployment when the run succeeds. */
-export type JobMeta = { dir: string; project: string; targetName: string; sql: string };
+export type JobMeta = { dir: string; project: string; targetName: string; sql: string; /** A promotion: the environment the rows come from. */ from?: string };
 export type Job = {
   id: string;
   source: string;
@@ -58,7 +58,8 @@ function watch(job: Job) {
         `-- Data copied from ${mask(job.source)}: ${p.tables.length} table(s), ${rows} row(s), ` +
         `${job.plan.options.workers} worker(s), ${secs} s\n` +
         p.tables.map((t) => `--   ${t.table}: ${t.rows} row(s)`).join('\n');
-      await recordDeployment(job.meta.dir, job.meta.project, { name: job.meta.targetName, url: job.target }, `${job.meta.sql}\n\n${summary}\n`);
+      const from = job.meta.from ? `-- Promoted from ${job.meta.from}\n\n` : '';
+      await recordDeployment(job.meta.dir, job.meta.project, { name: job.meta.targetName, url: job.target }, `${from}${job.meta.sql}\n\n${summary}\n`);
       jobs.recorded++;
     } catch (e) {
       clearInterval(poll);

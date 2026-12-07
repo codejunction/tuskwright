@@ -191,13 +191,19 @@ impl Session {
         }
     }
 
-    /// Plans copying the rows of database `source` into A, whose schema becomes B's.
+    /// Plans copying the rows of database `source` into A, whose schema becomes B's (A's own
+    /// with `as_is`: data only).
     pub fn data_plan(
         &self,
         source: &str,
         opts: &crate::datamove::DataOptions,
     ) -> Result<crate::datamove::Plan, String> {
-        crate::datamove::plan(source, &self.deploy_target()?, &self.b.1, opts)
+        crate::datamove::plan(source, &self.deploy_target()?, self.desired(opts), opts)
+    }
+
+    /// The schema the target's tables have once the data is copied.
+    pub fn desired(&self, opts: &crate::datamove::DataOptions) -> &Db {
+        if opts.as_is { &self.a.1 } else { &self.b.1 }
     }
 
     /// Writes B's version of the selected objects into project A; returns files written.

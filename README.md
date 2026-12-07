@@ -93,11 +93,14 @@ tuskwright export postgres://user@localhost/shop ./shop
 tuskwright serve
 ```
 
-Open the project from the home screen and add the database as a **target**. From there:
+Open the project from the home screen and set up its **environments**, for example develop,
+staging and prod, each with its own database. From there:
 
 1. **Build** (`Ctrl+Shift+B`) checks every file and loads the whole project.
-2. **Publish** compares the project with the target and shows each difference with its script.
-3. **Pull** writes changes made in the database back into the project files.
+2. **Publish** compares the project with the current environment and shows each difference with
+   its script.
+3. **Pull** writes changes made in that database back into the project files.
+4. **Promote** moves the schema, the data or both from one environment to the next.
 
 ## Features
 
@@ -136,14 +139,34 @@ Open the project from the home screen and add the database as a **target**. From
 - **Safe by default.** Statements that can lose data need explicit confirmation, for example
   `DROP TABLE`, `DROP COLUMN`, column type changes, `ALTER SEQUENCE … RESTART` and `UPDATE`.
 - Every deployed script is kept in the project under `.tuskwright/deployments/`. That is the
-  migration history of each target.
+  migration history of each environment.
+
+### Environments and promotion
+
+<img alt="The environments of a project, develop, staging and prod, with their connections in the editor" src="docs/screenshots/environments.png" width="100%">
+
+A project moves through its **environments** in order, for example develop → staging → prod.
+You name them when you create the project, and you can change them later with **Edit**.
+
+- **Shared with the project.** The environments and their connections are saved in
+  `.tuskwright/environments.json`, so the whole team gets them through git. Passwords are kept
+  out of the file and stay on each computer.
+- **Tracked one by one.** The **Environments** view shows each environment's connection, when it
+  was last deployed and how many deployments it has had. Click one to make it the current
+  environment for Publish, Pull and queries.
+- **Promote.** **Promote to staging** compares staging with develop and deploys the difference.
+  Choose what to promote:
+  - **Schema:** the migration script, as in Publish;
+  - **Data:** develop's rows copied into staging's tables as they are now;
+  - **Schema and data:** the script, the rows, then the new indexes, keys and triggers.
+- Every promotion is recorded in staging's history, with where it came from.
 
 ### Data migration
 
 <img alt="Publish with data: the plan of tables, levels and batches, and a run's progress per table" src="docs/screenshots/data.png" width="100%">
 
-Publish can bring the rows along: pick a database to copy them from in the **Data** tab, for
-example to move a database to a new server or to fill a new environment.
+Publish and Promote can bring the rows along: pick a database to copy them from in the **Data**
+tab, for example to move a database to a new server or to fill a new environment.
 
 - **Schema, data, then the rest.** The schema script runs first, without the new indexes,
   triggers and foreign keys. Then the rows are copied, and those objects are created afterwards,
@@ -206,7 +229,8 @@ The same Svelte UI runs in two shells over the same Rust engine:
 > deploy to every database the server can reach. Put it behind TLS and your own access control.
 > The terminal is turned off in that case: it is only offered when `serve` listens on loopback.
 
-Targets (database URLs) are stored on the local machine only, never in the project.
+Environment connections are saved in the project without passwords. Passwords are stored on the
+local machine only.
 
 ## Command line
 

@@ -26,6 +26,8 @@ pub struct DataOptions {
     pub truncate: bool,
     /// `session_replication_role = replica` on the target: no triggers, no foreign key checks.
     pub skip_triggers: bool,
+    /// Data only: copy into the target's tables as they are, with no schema change (ADR-022).
+    pub as_is: bool,
 }
 
 impl Default for DataOptions {
@@ -36,6 +38,7 @@ impl Default for DataOptions {
             batch_rows: 50_000,
             truncate: false,
             skip_triggers: false,
+            as_is: false,
         }
     }
 }

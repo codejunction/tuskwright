@@ -22,7 +22,8 @@
     ondeployed,
     onapplied,
     sources = [],
-    job
+    job,
+    promoteFrom
   }: {
     a: string;
     b: string;
@@ -35,6 +36,8 @@
     sources?: { name: string; url: string }[];
     /** Where a data migration records its deployment (the Data tab). */
     job?: Omit<JobMeta, 'sql'>;
+    /** A promotion from this environment (B) into A: schema, data or both (ADR-022). */
+    promoteFrom?: { name: string; url: string };
   } = $props();
 
   let options = $state<Options>({ ...defaultOptions, ...load('tw.options', {}) });
@@ -51,6 +54,14 @@
   let tab = $state<'object' | 'script' | 'data'>(attached ? 'data' : 'script');
   /** Rows come from here when set (the Data tab); the script then holds back post-data. */
   let dataSource = $state(attached?.source ?? '');
+  type Mode = 'schema' | 'data' | 'both';
+  /** What a promotion deploys. Data only copies into A's tables as they are. */
+  let mode = $state<Mode>(attached ? (attached.plan.options.asIs ? 'data' : 'both') : 'schema');
+  function setMode(m: Mode) {
+    mode = m;
+    dataSource = m === 'schema' ? '' : (promoteFrom?.url ?? '');
+    tab = m === 'schema' ? 'script' : 'data';
+  }
 
   async function compare(keepTab = false) {
     comparing = true;
@@ -62,7 +73,7 @@
       collapsed.clear();
       for (const n of r.nodes) checked.add(n.id);
       selected = null;
-      if (!keepTab) tab = attached && jobs.job === attached ? 'data' : 'script';
+      if (!keepTab) tab = dataSource ? 'data' : 'script';
     } catch (e) {
       error = errText(e);
       compared = null;
@@ -240,6 +251,13 @@
       {/if}
     </div>
     <div class="grow"></div>
+    {#if promoteFrom}
+      <div class="seg" role="radiogroup" aria-label="What to promote">
+        {#each [['schema', 'Schema'], ['data', 'Data'], ['both', 'Schema and data']] as [m, label] (m)}
+          <button role="radio" aria-checked={mode === m} class:on={mode === m} disabled={!!attached && jobs.job === attached && !attached.progress?.finished} onclick={() => setMode(m as Mode)}>{label}</button>
+        {/each}
+      </div>
+    {/if}
     <button class="btn ghost" onclick={() => compare()} disabled={comparing} title="Compare again">
       {#if comparing}<span class="spinner"></span>{/if} Refresh
     </button>
@@ -262,7 +280,7 @@
     </div>
     {#if compared?.aKind === 'database' && dataSource}
       <button class="btn primary" onclick={() => (tab = 'data')} title="Runs from the Data tab: schema, data, then indexes and keys">
-        Deploy with data…
+        {mode === 'data' ? 'Copy data…' : 'Deploy with data…'}
       </button>
     {:else if compared?.aKind === 'database'}
       <button
@@ -377,15 +395,24 @@
         </nav>
         {#if compared.aKind === 'database'}
           <div class="pane" style:display={tab === 'data' ? null : 'none'}>
-            <DataPane
-              target={a}
-              {sources}
-              sql={script?.sql ?? ''}
-              dangers={script?.dangers ?? []}
-              bind:source={dataSource}
-              meta={job ?? { dir: b, project: '', targetName: a }}
-              ondone={() => compare(true)}
-            />
+            {#if mode === 'data' && !empty}
+              <div class="warn">
+                The schemas differ. Data only copies rows into the tables of {aLabel.split(' · ')[0]} as they are now:
+                promote the schema too when the copy needs its changes.
+              </div>
+            {/if}
+            {#key mode}
+              <DataPane
+                target={a}
+                {sources}
+                sql={mode === 'data' ? '' : (script?.sql ?? '')}
+                dangers={mode === 'data' ? [] : (script?.dangers ?? [])}
+                asIs={mode === 'data'}
+                bind:source={dataSource}
+                meta={job ?? { dir: b, project: '', targetName: a }}
+                ondone={() => compare(true)}
+              />
+            {/key}
           </div>
         {/if}
         {#if tab === 'data'}
@@ -539,4 +566,8 @@
   code { font: 12px var(--mono); color: var(--text); }
   .danger-fill { background: var(--danger) !important; border-color: var(--danger) !important; color: #fff !important; }
   .busy { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 7px 12px; border-radius: 8px; background: var(--accent-soft); font-size: 12.5px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; background: none; padding: 5px 12px; color: var(--muted); font-size: 12.5px; }
+  .seg button.on { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+  .warn { margin-bottom: 8px; padding: 7px 10px; border-radius: 8px; background: var(--changed-soft); font-size: 12.5px; }
 </style>

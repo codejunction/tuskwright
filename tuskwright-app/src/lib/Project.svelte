@@ -2,7 +2,7 @@
   // The project workspace: explorer of object files, editor tabs, build, publish to a target
   // database and pull changes from it; the live target database (objects, queries); source
   // control; and the history of queries and deployments.
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { api, project, db, git, type Build, type Commit, type DbObject } from './api';
   import { sqlEditor, sqlView, mergeView, type EditorEl } from './cm';
   import { load, store, baseName, mask, isUrl, queryHistory, clearQueryHistory, type QueryEntry } from './prefs';
@@ -12,17 +12,18 @@
   import { toast, fail } from './toast.svelte';
   import Changes from './Changes.svelte';
   import Modal from './Modal.svelte';
-  import SourceField from './SourceField.svelte';
   import Terminal from './Terminal.svelte';
   import PgToolsHint from './PgToolsHint.svelte';
   import { jobs, migrating, stopJob, recordDeployment as record } from './job.svelte';
+  import EnvEditor from './EnvEditor.svelte';
+  import { loadEnvs, saveEnvs, defaultEnvs, envProblem, type Env } from './envs';
 
   let { dir, onclose }: { dir: string; onclose: () => void } = $props();
 
   type Target = { name: string; url: string };
   type Tab =
     | { id: string; type: 'file'; path: string; title: string; text: string; saved: string }
-    | { id: string; type: 'changes'; mode: 'publish' | 'pull'; target: Target; title: string }
+    | { id: string; type: 'changes'; mode: 'publish' | 'pull' | 'promote'; target: Target; from?: Target; title: string }
     | { id: string; type: 'history'; path: string; title: string; text: string }
     | { id: string; type: 'query'; title: string; target: Target; sql: string; autorun: boolean }
     | { id: string; type: 'definition'; title: string; path: string; text: string; target: Target }
@@ -79,10 +80,11 @@
     active = id;
   }
 
-  function openChanges(mode: 'publish' | 'pull', target: Target) {
-    const id = `c:${mode}:${target.url}`;
+  function openChanges(mode: 'publish' | 'pull' | 'promote', target: Target, from?: Target) {
+    const id = `c:${mode}:${from?.url ?? ''}>${target.url}`;
     tabs = tabs.filter((t) => t.id !== id);
-    tabs.push({ id, type: 'changes', mode, target, title: mode === 'publish' ? `Publish → ${target.name}` : `Pull ← ${target.name}` });
+    const title = from ? `${from.name} → ${target.name}` : mode === 'publish' ? `Publish → ${target.name}` : `Pull ← ${target.name}`;
+    tabs.push({ id, type: 'changes', mode, target, from, title });
     active = id;
   }
 
@@ -145,49 +147,59 @@
     }
   }
 
-  // ---------------------------------------------------------------- targets
-  const targetsKey = $derived(`tw.targets:${dir}`);
-  let targets = $state<Target[]>([]);
-  let targetIdx = $state(0);
+  // ---------------------------------------------------------------- environments (ADR-022)
+  let envs = $state<Env[]>([]);
+  /** The environments with a connection: what Publish, Pull, promotion and queries use. */
+  const targets = $derived(envs.filter((e) => isUrl(e.url)));
+  let targetName = $state('');
   $effect(() => {
-    // A local: reading `targets` here would make the effect depend on what it writes (a loop).
-    const list = load<Target[]>(targetsKey, []);
-    targets = list;
-    targetIdx = Math.min(load(targetsKey + ':sel', 0), Math.max(list.length - 1, 0));
+    const d = dir;
+    untrack(() =>
+      loadEnvs(d)
+        .then((list) => {
+          envs = list;
+          targetName = load(`tw.env:${d}`, '');
+        })
+        .catch(fail)
+    );
   });
-  const target = $derived(targets[targetIdx]);
-  function saveTargets() {
-    store(targetsKey, $state.snapshot(targets));
-    store(targetsKey + ':sel', targetIdx);
+  const target = $derived(targets.find((t) => t.name === targetName) ?? targets[0]);
+  function selectTarget(n: string) {
+    targetName = n;
+    store(`tw.env:${dir}`, n);
   }
 
   let managing = $state(false);
-  let newUrl = $state('');
-  let newName = $state('');
+  let draft = $state<Env[]>([]);
+  const draftError = $derived(envProblem(draft));
   let after: ((t: Target) => void) | null = null;
 
   function manage(then: ((t: Target) => void) | null = null) {
     after = then;
-    newUrl = '';
-    newName = '';
+    draft = $state.snapshot(envs.length ? envs : defaultEnvs());
     managing = true;
   }
 
-  function addTarget() {
-    const url = newUrl.trim();
-    const t = { name: newName.trim() || url.split('/').pop()?.split('?')[0] || 'database', url };
-    targets.push(t);
-    targetIdx = targets.length - 1;
-    saveTargets();
-    managing = false;
-    after?.(t);
+  async function saveEnvironments() {
+    try {
+      await saveEnvs(dir, draft);
+      envs = $state.snapshot(draft);
+      managing = false;
+      gitStamp++;
+      if (after && target) after(target);
+    } catch (e) {
+      fail(e);
+    }
   }
 
-  function removeTarget(i: number) {
-    targets.splice(i, 1);
-    targetIdx = Math.min(targetIdx, Math.max(targets.length - 1, 0));
-    saveTargets();
+  /** Compares environment `to` with `from` and deploys the differences: schema, data or both. */
+  async function promote(from: Target, to: Target) {
+    await saveAll();
+    openChanges('promote', to, from);
   }
+
+  /** The environment a deployment file went to. */
+  const deployedTo = (p: string) => baseName(p).replace(/\.sql$/, '').match(/^\d{4}-\d{2}-\d{2}T\d{2}_\d{2}_\d{2}(?:_\d+)?Z?_(.*)$/)?.[1];
 
   async function publish() {
     if (!target) return manage((t) => publish2(t));
@@ -229,7 +241,10 @@
   function viewJob() {
     const j = jobs.job;
     if (!j) return;
-    openChanges('publish', targets.find((t) => t.url === j.target) ?? { name: j.meta.targetName, url: j.target });
+    const to = targets.find((t) => t.url === j.target) ?? { name: j.meta.targetName, url: j.target };
+    const from = j.meta.from ? targets.find((t) => t.name === j.meta.from) : undefined;
+    if (from) openChanges('promote', to, from);
+    else openChanges('publish', to);
   }
 
   const historyTitle = (p: string) => {
@@ -307,7 +322,7 @@
   }
 
   // ---------------------------------------------------------------- side bar
-  type Activity = 'explorer' | 'database' | 'git' | 'history';
+  type Activity = 'explorer' | 'envs' | 'database' | 'git' | 'history';
   let activity = $state<Activity>(load<Activity>('tw.activity', 'explorer'));
   $effect(() => store('tw.activity', activity));
   let gitStamp = $state(0);
@@ -468,24 +483,21 @@
       <svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2" /><path d="M2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9" /></svg>
       {#if targets.length}
         <select
-          aria-label="Target database"
-          value={targetIdx}
+          aria-label="Environment"
+          value={target?.name}
           onchange={(e) => {
             const v = (e.currentTarget as HTMLSelectElement).value;
-            if (v === 'manage') {
-              (e.currentTarget as HTMLSelectElement).value = String(targetIdx);
+            if (v === '\u0000edit') {
+              (e.currentTarget as HTMLSelectElement).value = target?.name ?? '';
               manage();
-            } else {
-              targetIdx = +v;
-              saveTargets();
-            }
+            } else selectTarget(v);
           }}
         >
-          {#each targets as t, i (t.url)}<option value={i}>{t.name}</option>{/each}
-          <option value="manage">Manage targets…</option>
+          {#each targets as t (t.name)}<option value={t.name}>{t.name}</option>{/each}
+          <option value={'\u0000edit'}>Edit environments…</option>
         </select>
       {:else}
-        <button class="link" onclick={() => manage()}>Add a target database</button>
+        <button class="link" onclick={() => manage()}>Set up environments</button>
       {/if}
     </div>
     <button class="btn" onclick={pull} title="Compare the project with the target and bring its changes into the project">Pull</button>
@@ -494,7 +506,7 @@
 
   <div class="body">
     <nav class="activity" aria-label="Views">
-      {#each [['explorer', 'Project', 'M3 4.5h6l1.5 2H21v13H3z'], ['database', 'Database', 'M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3'], ['git', 'Source control', 'M6 3v12M18 9a9 9 0 0 1-9 9M21 6a3 3 0 1 1-6 0a3 3 0 1 1 6 0M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0'], ['history', 'History', 'M12 7v5l3 2M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5M3.5 4v4.5H8']] as [id, label, d] (id)}
+      {#each [['explorer', 'Project', 'M3 4.5h6l1.5 2H21v13H3z'], ['envs', 'Environments', 'M5 3.5h14v5H5zM5 15.5h14v5H5zM12 8.5v7M9.5 13l2.5 2.5 2.5-2.5'], ['database', 'Database', 'M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3'], ['git', 'Source control', 'M6 3v12M18 9a9 9 0 0 1-9 9M21 6a3 3 0 1 1-6 0a3 3 0 1 1 6 0M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0'], ['history', 'History', 'M12 7v5l3 2M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5M3.5 4v4.5H8']] as [id, label, d] (id)}
         <button class:on={activity === id} title={label} aria-label={label} aria-pressed={activity === id} onclick={() => (activity = id as Activity)}>
           <svg viewBox="0 0 24 24"><path {d} /></svg>
         </button>
@@ -540,6 +552,50 @@
             </ObjectTree>
           {/if}
         {/if}
+      {:else if activity === 'envs'}
+        <div class="side-head">
+          <span>Environments</span><em>{envs.length}</em><div class="grow"></div>
+          <button class="btn ghost tiny" onclick={() => manage()}>Edit</button>
+        </div>
+        <div class="pipeline">
+          {#each envs as e, i (i)}
+            {@const mine = deployments.filter((d) => deployedTo(d) === e.name)}
+            {@const next = envs[i + 1]}
+            <div class="env" class:on={target?.name === e.name}>
+              <button class="env-name" disabled={!isUrl(e.url)} onclick={() => selectTarget(e.name)} title="Make it the current environment">
+                {e.name}{#if target?.name === e.name}<span class="cur">current</span>{/if}
+              </button>
+              {#if isUrl(e.url)}
+                <span class="env-url" title={mask(e.url)}>{mask(e.url)}</span>
+              {:else}
+                <button class="link env-set" onclick={() => manage()}>Set its connection</button>
+              {/if}
+              {#if mine.length}
+                <button class="link-plain env-last" onclick={() => openHistory(mine[0])} title={mine[0]}>
+                  Last deployed {historyTitle(mine[0]).split(' → ')[0]} · {mine.length} in all
+                </button>
+              {:else}
+                <span class="env-last none">Nothing deployed yet</span>
+              {/if}
+              <div class="env-actions">
+                <button class="btn tiny" disabled={!isUrl(e.url)} onclick={() => publish2(e)} title="Deploy the project to {e.name}">Publish project</button>
+                <button class="btn ghost tiny" disabled={!isUrl(e.url)} onclick={() => pull2(e)} title="Bring changes made in {e.name} into the project">Pull</button>
+              </div>
+            </div>
+            {#if next}
+              <button
+                class="promote"
+                disabled={!isUrl(e.url) || !isUrl(next.url)}
+                onclick={() => promote(e, next)}
+                title="Compare {next.name} with {e.name} and deploy the schema, the data or both">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v11M4 9l4 4 4-4" /></svg> Promote to {next.name}
+              </button>
+            {/if}
+          {:else}
+            <p class="hint">Environments are the databases your changes move through, such as develop, staging and prod.</p>
+            <button class="btn" onclick={() => manage()}>Set up environments</button>
+          {/each}
+        </div>
       {:else if activity === 'git'}
         <div class="side-head"><span>Source control</span></div>
         <GitPanel {dir} stamp={gitStamp} beforecommit={saveAll} ondiff={openDiff} oncommit={openCommit} onchanged={reloadFromDisk} />
@@ -656,6 +712,19 @@
                 job={{ dir, project: name, targetName: t.target.name }}
                 ondeployed={(sql) => recordDeployment(t.target, sql)}
               />
+            {:else if t.mode === 'promote' && t.from}
+              {@const from = t.from}
+              <Changes
+                a={t.target.url}
+                b={from.url}
+                heading="Promote {from.name} to {t.target.name}"
+                aLabel="{t.target.name} · database"
+                bLabel="{from.name} · database"
+                sources={[from, ...targets.filter((x) => x.url !== t.target.url && x.url !== from.url)]}
+                promoteFrom={from}
+                job={{ dir, project: name, targetName: t.target.name, from: from.name }}
+                ondeployed={(sql) => recordDeployment(t.target, `-- Promoted from ${from.name}\n\n${sql}`)}
+              />
             {:else}
               <Changes
                 a={dir}
@@ -717,7 +786,7 @@
       <span>Not built yet</span>
     {/if}
     <span>{files.length} files</span>
-    {#if target}<span>Target: {target.name} · {mask(target.url)}</span>{/if}
+    {#if target}<span>Environment: {target.name} · {mask(target.url)}</span>{/if}
     <div class="grow"></div>
     {#if migrating() && jobs.job}
       {@const j = jobs.job}
@@ -739,20 +808,13 @@
 </div>
 
 {#if managing}
-  <Modal title="Target databases" onclose={() => (managing = false)}>
-    <p>Publish and Pull compare the project with the selected target. Targets are kept on this computer only.</p>
-    {#if targets.length}
-      <ul class="targets">
-        {#each targets as t, i (t.url)}
-          <li><strong>{t.name}</strong><span>{mask(t.url)}</span><button class="btn ghost" onclick={() => removeTarget(i)}>Remove</button></li>
-        {/each}
-      </ul>
-    {/if}
-    <SourceField label="Database URL" hint="postgres://user@host:5432/db" bind:value={newUrl} recent={load<string[]>('tw.recent', []).filter(isUrl)} />
-    <label class="plain"><span>Name</span><input bind:value={newName} placeholder="e.g. staging" /></label>
+  <Modal title="Environments" wide onclose={() => (managing = false)}>
+    <p>The databases this project moves through, in order. Publish and Pull work with the current one; Promote moves changes from one to the next.</p>
+    <EnvEditor bind:envs={draft} />
     {#snippet foot()}
-      <button class="btn" onclick={() => (managing = false)}>Close</button>
-      <button class="btn primary" disabled={!isUrl(newUrl)} onclick={addTarget}>Add target</button>
+      {#if draftError}<span class="err">{draftError}</span>{/if}
+      <button class="btn" onclick={() => (managing = false)}>Cancel</button>
+      <button class="btn primary" disabled={!!draftError} onclick={saveEnvironments}>Save</button>
     {/snippet}
   </Modal>
 {/if}
@@ -909,9 +971,6 @@
   .term-toggle:hover, .term-toggle.on { color: var(--accent); }
   .term-toggle svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 
-  .targets { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-  .targets li { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; }
-  .targets span { flex: 1; min-width: 0; font: 12px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .plain { display: grid; gap: 4px; }
   .plain span { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
   .plain input, .plain select { height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font: 12.5px var(--mono); outline: 0; }
@@ -921,4 +980,20 @@
   .danger-fill { background: var(--danger) !important; border-color: var(--danger) !important; color: #fff !important; }
   .job { display: inline-flex; align-items: center; gap: 8px; color: var(--accent-strong); font-weight: 600; }
   .job .link-plain { text-decoration: underline; }
+  .pipeline { display: grid; gap: 2px; padding: 4px 10px 12px; overflow: auto; }
+  .env { display: grid; gap: 3px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+  .env.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+  .env-name { border: 0; background: none; padding: 0; text-align: left; font-weight: 700; font-size: 13px; color: var(--text); display: flex; align-items: center; gap: 6px; }
+  .env-name:disabled { color: var(--muted); }
+  .cur { font: 600 10px var(--sans, inherit); padding: 1px 6px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-strong); }
+  .env-url { font: 11px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .env-set { justify-self: start; padding: 0; }
+  .env-last { justify-self: start; text-align: left; color: var(--muted); }
+  .env-last.none { font-size: 11.5px; color: var(--faint); }
+  .env-actions { display: flex; gap: 4px; margin-top: 4px; }
+  .promote { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 2px 0; padding: 5px; border: 1px dashed var(--border-strong); border-radius: 8px; background: none; color: var(--accent); font-size: 12px; font-weight: 600; }
+  .promote:hover:not(:disabled) { background: var(--accent-soft); }
+  .promote:disabled { color: var(--faint); }
+  .promote svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .err { color: var(--danger); font-size: 12.5px; margin-right: auto; align-self: center; }
 </style>

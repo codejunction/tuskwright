@@ -158,6 +158,7 @@ impl DataOpts {
             batch_rows: self.batch_rows,
             truncate: self.truncate,
             skip_triggers: self.skip_triggers,
+            as_is: false,
         }
     }
 }

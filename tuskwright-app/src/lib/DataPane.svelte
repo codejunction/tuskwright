@@ -17,6 +17,7 @@
     sql,
     dangers,
     source = $bindable(''),
+    asIs = false,
     meta,
     ondone
   }: {
@@ -27,6 +28,8 @@
     dangers: string[];
     /** The database the rows come from; empty: no data copy. */
     source?: string;
+    /** Data only: into the target's tables as they are. */
+    asIs?: boolean;
     /** Where the run records its deployment. */
     meta: Omit<JobMeta, 'sql'>;
     /** A run into this target ended while the pane was open. */
@@ -67,7 +70,7 @@
     planning = true;
     planError = '';
     try {
-      const p = await api.dataPlan(source, { tables: [], ...$state.snapshot(knobs) });
+      const p = await api.dataPlan(source, { tables: [], ...$state.snapshot(knobs), asIs });
       plan = p;
       picked.clear();
       for (const t of p.tables) picked.add(key(t));
@@ -275,9 +278,9 @@
 {#if confirming && chosen}
   <Modal title="Run the migration?" onclose={() => (confirming = false)}>
     <p>
-      Into <code>{mask(target)}</code> from <code>{mask(source)}</code>: the schema script, then
+      Into <code>{mask(target)}</code> from <code>{mask(source)}</code>: {sql.trim() ? 'the schema script, then ' : 'no schema change; '}
       {chosen.tables.length} table{chosen.tables.length === 1 ? '' : 's'} ({rowsText} rows) in {totals.batches}
-      batches on {knobs.workers} worker{knobs.workers === 1 ? '' : 's'}, then indexes, foreign keys, triggers and sequences.
+      batches on {knobs.workers} worker{knobs.workers === 1 ? '' : 's'}, then {sql.trim() ? 'indexes, foreign keys, triggers and ' : ''}sequences.
     </p>
     <p>Each batch commits on its own: if the run stops, the rows copied so far stay in the target.</p>
     {#if allDangers.length}

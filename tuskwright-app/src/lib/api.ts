@@ -150,7 +150,7 @@ export const git = {
   discard: (dir: string, path = '') => text(ws('gitDiscard', { dir, path }))
 };
 
-export type DataOptions = { tables: string[]; workers: number; batchRows: number; truncate: boolean; skipTriggers: boolean };
+export type DataOptions = { tables: string[]; workers: number; batchRows: number; truncate: boolean; skipTriggers: boolean; asIs?: boolean };
 /** Pages `from..to`; `to` null: to the end. */
 export type Batch = { from: number; to: number | null };
 export type TablePlan = {

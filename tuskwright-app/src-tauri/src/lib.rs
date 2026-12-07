@@ -78,9 +78,12 @@ async fn data_plan(
     state: State<'_, Shared>,
 ) -> Result<tuskwright::datamove::Plan, String> {
     // Planning reads both databases; the desired schema comes from the session.
-    let (target, desired) = with(&state, |s| Ok((s.deploy_target()?, s.b.1.clone())))?;
+    let options = options.unwrap_or_default();
+    let (target, desired) = with(&state, |s| {
+        Ok((s.deploy_target()?, s.desired(&options).clone()))
+    })?;
     tauri::async_runtime::spawn_blocking(move || {
-        tuskwright::datamove::plan(&source, &target, &desired, &options.unwrap_or_default())
+        tuskwright::datamove::plan(&source, &target, &desired, &options)
     })
     .await
     .map_err(|e| e.to_string())?

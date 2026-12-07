@@ -107,6 +107,34 @@ Decision: The project workspace gets an activity bar: Project (files), Database,
 - New-object templates are placed by loading them and asking the project's folder rules (`structure.properties` included); child objects are appended to the table's file.
 Consequences: everything goes through `workspace::call`, so both shells get it with no shell changes. No DB-side migration table: it would show up as a difference on every compare.
 
+## ADR-022: Environments in the project, and promotion between them
+
+**Context.** A project had loose "targets" kept in the browser only: nothing said which database
+was develop or prod, teammates did not share them, and moving a change on meant publishing the
+project again to each database. Teams work with an ordered set of environments and promote
+what works in one to the next, sometimes with its data.
+
+**Decision.**
+- Environments are an ordered list of `{ name, url }` in `.tuskwright/environments.json`, in the
+  project and so in git. The URL may be empty (not connected yet). Passwords are split out of the
+  URL on save and kept on this computer (`tw.secrets:<dir>`); the file never holds one.
+- New project asks for them (develop, staging, prod by default; the first one gets the database
+  the project is imported from). Old targets on this computer become the environments the first
+  time the project opens.
+- The current environment replaces the target for Publish, Pull and queries. The Environments
+  view shows each one with its last deployment (from `.tuskwright/deployments/`, by name) and a
+  **Promote to <next>** step between neighbours.
+- Promotion is a comparison of the next environment (A) with the previous one (B), deployed like
+  Publish, in one of three modes: **Schema** (the script), **Data** (rows only, planned against
+  A's own tables: `DataOptions::as_is`) or **Schema and data** (ADR-020's run). Deployments record
+  `-- Promoted from <env>`.
+- Dialogs do not scroll sideways: their single column is `minmax(0, 1fr)` and long text such as a
+  connection wraps.
+
+**Consequences.** Promotion is between neighbours only, and the CLI has no promotion command yet.
+"In sync" is not tracked per environment beyond its deployment history: a database changed by
+hand shows up when the next promotion or publish compares it.
+
 ## ADR-021: A data migration is a background job, and blocks deploys until it ends
 
 **Context.** The run lived in the Data tab: opening another tab unmounted it, its progress was
