@@ -31,6 +31,8 @@ export interface Options {
   noCheckBodies: boolean;
   ignoreColumnOrder: boolean;
   ignorePrivileges: boolean;
+  /** A data copy follows: new indexes, triggers and foreign keys go after it. */
+  data?: boolean;
 }
 
 export interface ProjectFile {
@@ -84,6 +86,8 @@ export const api = {
   objectSql: (id: number) => call<{ a: string | null; b: string | null }>('objectSql', { id }),
   script: (ids: number[], options: Options) => call<Script>('script', { ids, options }),
   deploy: (sql: string) => call<unknown>('deploy', { sql }),
+  /** Plans copying a database's rows into A (the session's target), whose schema becomes B's. */
+  dataPlan: (source: string, options: DataOptions) => call<DataPlan>('dataPlan', { source, options }),
   updateProject: (ids: number[]) => call<{ files: number }>('updateProject', { ids }),
   exportProject: (source: string, dir: string) => call<{ files: number }>('exportProject', { source, dir }),
   /** Which pg_dump is used, and the download of the PostgreSQL client tools. */
@@ -93,7 +97,7 @@ export const api = {
 export type PgTools = { pgDump: string; version: string | null; downloaded: boolean; available: string; canInstall: boolean };
 
 /** Project management (`tuskwright::workspace`). */
-const ws = <T,>(cmd: string, args: Record<string, string | number>) => call<T>(cmd, args, true);
+const ws = <T,>(cmd: string, args: Record<string, unknown>) => call<T>(cmd, args, true);
 export const project = {
   isProject: (dir: string) => ws<boolean>('isProject', { dir }),
   create: (dir: string) => ws<object>('createProject', { dir }),
@@ -144,6 +148,40 @@ export const git = {
   newBranch: (dir: string, name: string) => text(ws('gitNewBranch', { dir, name })),
   /** Back to the last commit; `path` empty: every change in the project. */
   discard: (dir: string, path = '') => text(ws('gitDiscard', { dir, path }))
+};
+
+export type DataOptions = { tables: string[]; workers: number; batchRows: number; truncate: boolean; skipTriggers: boolean };
+/** Pages `from..to`; `to` null: to the end. */
+export type Batch = { from: number; to: number | null };
+export type TablePlan = {
+  schema: string;
+  name: string;
+  columns: string[];
+  /** Estimated; -1: no statistics. */
+  rows: number;
+  pages: number;
+  level: number;
+  batches: Batch[];
+  sequences: string[];
+  targetRows: boolean;
+  notes: string[];
+};
+export type DataPlan = { options: DataOptions; tables: TablePlan[]; skipped: string[]; warnings: string[]; sourceVersion: number };
+export type DataProgress = {
+  phase: string;
+  tables: { table: string; rows: number; batches: number; done: number }[];
+  finished: boolean;
+  error: string | null;
+  millis: number;
+};
+
+/** Data migration with the schema (`tuskwright::datamove`). `sql`: the script made with `data: true`. */
+export const data = {
+  script: (plan: DataPlan, sql: string) => ws<{ text: string }>('dataScript', { data: { plan, sql } }).then((r) => r.text),
+  run: (source: string, target: string, plan: DataPlan, sql: string) =>
+    ws<{ id: string }>('dataRun', { data: { source, target, plan, sql } }).then((r) => r.id),
+  progress: (id: string) => ws<DataProgress>('dataProgress', { id }),
+  stop: (id: string) => ws<object>('dataStop', { id })
 };
 
 /** A shell in a folder (`tuskwright::terminal`), read by long polling. */

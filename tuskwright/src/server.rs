@@ -74,6 +74,13 @@ struct IdsArgs {
 }
 
 #[derive(Deserialize)]
+struct DataPlanArgs {
+    source: String,
+    #[serde(default)]
+    options: crate::datamove::DataOptions,
+}
+
+#[derive(Deserialize)]
 struct ExportArgs {
     source: String,
     dir: String,
@@ -115,7 +122,13 @@ async fn run(st: &Shared, cmd: &str, body: Value) -> Result<Value, Response> {
         )),
         _ if !matches!(
             cmd,
-            "compare" | "objectSql" | "script" | "deploy" | "updateProject" | "exportProject"
+            "compare"
+                | "objectSql"
+                | "script"
+                | "deploy"
+                | "dataPlan"
+                | "updateProject"
+                | "exportProject"
         ) =>
         {
             let args: crate::workspace::Args = parse(body)?;
@@ -170,6 +183,19 @@ async fn run(st: &Shared, cmd: &str, body: Value) -> Result<Value, Response> {
                 .map_err(|e| bad(e.to_string()))?
                 .map_err(|e| bad(e.to_string()))?;
             Ok(json!({}))
+        }
+        "dataPlan" => {
+            let args: DataPlanArgs = parse(body)?;
+            let st = st.clone();
+            tokio::task::spawn_blocking(move || {
+                let guard = st.session.lock().map_err(|e| e.to_string())?;
+                let s = guard.as_ref().ok_or("compare first")?;
+                s.data_plan(&args.source, &args.options)
+            })
+            .await
+            .map_err(|e| bad(e.to_string()))?
+            .map_err(bad)
+            .and_then(|p| serde_json::to_value(p).map_err(|e| bad(e.to_string())))
         }
         "updateProject" => {
             let args: IdsArgs = parse(body)?;

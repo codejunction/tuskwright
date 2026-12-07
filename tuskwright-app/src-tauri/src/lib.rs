@@ -72,6 +72,21 @@ async fn deploy(sql: String, state: State<'_, Shared>) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn data_plan(
+    source: String,
+    options: Option<tuskwright::datamove::DataOptions>,
+    state: State<'_, Shared>,
+) -> Result<tuskwright::datamove::Plan, String> {
+    // Planning reads both databases; the desired schema comes from the session.
+    let (target, desired) = with(&state, |s| Ok((s.deploy_target()?, s.b.1.clone())))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        tuskwright::datamove::plan(&source, &target, &desired, &options.unwrap_or_default())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn update_project(ids: Vec<usize>, state: State<'_, Shared>) -> Result<serde_json::Value, String> {
     with(&state, |s| {
         Ok(serde_json::json!({ "files": s.update_project(&ids)? }))
@@ -117,6 +132,7 @@ pub fn run() {
             object_sql,
             script,
             deploy,
+            data_plan,
             update_project,
             export_project,
             save_text,

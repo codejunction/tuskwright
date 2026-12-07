@@ -107,6 +107,18 @@ Decision: The project workspace gets an activity bar: Project (files), Database,
 - New-object templates are placed by loading them and asking the project's folder rules (`structure.properties` included); child objects are appended to the table's file.
 Consequences: everything goes through `workspace::call`, so both shells get it with no shell changes. No DB-side migration table: it would show up as a difference on every compare.
 
+## ADR-020: Data migration with the schema: a plan, batched parallel copy, and a script
+Status: accepted (2026-12-07), at the user's request ("Plan and script for batched and parallel data migration as well along with schema")
+Context: Publishing changes the target's schema only. Moving a database to a new server, or filling a new environment from an existing one, also needs the rows, and big tables need batches and parallel workers.
+Decision: A publish can copy data from a source database (`datamove.rs`). It runs in four phases:
+1. **Schema:** the migration script, with the creation of new indexes, triggers and foreign keys held back (`Settings.defer_post_data`, a Tuskwright setting). They are created after the data, the way `pg_restore` orders pre-data and post-data, so new tables load without index upkeep, trigger side effects or foreign key order. The full script keeps both parts, separated by the line `DATA_MARKER`.
+2. **Data:** every table that is in both the source and the desired schema (or the ones picked), read from one consistent snapshot of the source (`pg_export_snapshot`, shared by every worker as `pg_dump -j` does) and written with `COPY`. A table is split into batches of physical page ranges (`ctid >= '(a,0)' AND ctid < '(b,0)'`), sized from `reltuples` and the table's pages, which PostgreSQL 14+ reads with a TID range scan, so batches need no key and no extra pass. Older sources copy a table in one batch. Each batch commits on its own. Tables are grouped in levels by the foreign keys that already exist in the target (the only ones in force during the copy); a level's batches run on `workers` connections in parallel, and levels run in order. Partitions are copied as their leaf tables; extension member tables are left out.
+3. **Post-data:** the held-back statements.
+4. **Finish:** sequences owned by the copied tables get the source's values; the tables are analyzed.
+Options: tables, workers, batch rows, empty the target tables first (`TRUNCATE`, shown as a data-losing step), and skip triggers and foreign key checks (`session_replication_role = replica`, which needs a superuser or the grant). The plan names what it cannot order safely (a table that references itself, a cycle, triggers already on a target table, a target table that already has rows).
+The same plan writes a POSIX shell script that runs it with `psql` (`xargs -P` for the workers, the script calling itself per batch). Separate `psql` processes cannot share a snapshot, so the script says to stop writes to the source first.
+Consequences: Column lists are the source's non-generated columns that the desired schema has (all of them for partitions and inheritance children, whose columns the model does not list). A failed run leaves the batches that committed; the target is not rolled back, and running again needs "empty first" or a clean target. No resume of a half-done table, no upsert, no row filters or transforms: later units if needed.
+
 ## ADR-018: Project-first UI (database project and change management)
 Status: accepted (2026-12-03), at the user's request ("db project management and change management as the primary feature just like how sql database projects is in vscode")
 Context: The first UI was a free A/B compare. The user works project-first.

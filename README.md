@@ -138,6 +138,34 @@ Open the project from the home screen and add the database as a **target**. From
 - Every deployed script is kept in the project under `.tuskwright/deployments/`. That is the
   migration history of each target.
 
+### Data migration
+
+<img alt="Publish with data: the plan of tables, levels and batches, and a run's progress per table" src="docs/screenshots/data.png" width="100%">
+
+Publish can bring the rows along: pick a database to copy them from in the **Data** tab, for
+example to move a database to a new server or to fill a new environment.
+
+- **Schema, data, then the rest.** The schema script runs first, without the new indexes,
+  triggers and foreign keys. Then the rows are copied, and those objects are created afterwards,
+  the way `pg_restore` orders a restore. Sequences get the source's values, and the tables are
+  analyzed.
+- **Batched and parallel.** Each table is split into batches of physical pages sized from its
+  statistics, so no key or extra pass is needed. Batches run on several connections at once
+  (**Workers**), and every worker reads the same consistent snapshot of the source. Each batch
+  commits on its own.
+- **In the right order.** Tables are grouped into levels by the foreign keys that already exist
+  in the target, so referenced rows arrive first. **Skip triggers and foreign key checks**
+  (`session_replication_role = replica`, for a superuser) lets everything run at once.
+- **A plan first.** You see every table with its estimated rows, batches, level and notes, such
+  as a target table that already has rows. **Empty the target tables first** replaces them; it
+  asks for confirmation like any data-losing statement.
+- **Run it here or anywhere.** **Run migration** shows progress per table and can be stopped.
+  **Save script** writes the same plan as a bash script for `psql`, with parallel batches
+  through `xargs -P`.
+
+The copy uses the columns that both sides have, leaves out generated columns, copies partitions
+as their leaf tables and skips tables that belong to extensions.
+
 ### Live database and queries
 
 <img alt="Query runner with a result grid sorted by a column, one cell picked" src="docs/screenshots/query.png" width="100%">
@@ -186,11 +214,17 @@ tuskwright diff   postgres://user@host/db ./my-project -o migrate.sql   # write 
 tuskwright export postgres://user@host/db ./my-project                  # database or dump -> project
 tuskwright init   ./my-project                                          # empty project
 tuskwright deploy ./my-project --db postgres://user@host/db --dry-run   # diff, check, then run
+tuskwright deploy ./my-project --db postgres://user@new/db                   --data-from postgres://user@old/db --workers 8         # schema, then the rows
+tuskwright deploy ./my-project --db postgres://user@new/db                   --data-from postgres://user@old/db --script migrate.sh # the same, as a bash script
 tuskwright apply  --db postgres://user@host/db migrate.sql              # run a script
 tuskwright check-danger migrate.sql                                     # list data-losing statements
 tuskwright serve  [--host 127.0.0.1] [--port 7070]                      # the UI in a browser
 tuskwright pg-tools [--install]                     # which pg_dump is used; download the client tools
 ```
+
+With `--data-from`, `deploy` copies the rows too (see [Data migration](#data-migration)):
+`--tables`, `--workers`, `--batch-rows`, `--truncate` and `--skip-triggers` set the plan, and
+`--dry-run` prints it without running anything.
 
 `deploy` refuses scripts with data-losing statements unless you pass `--allow`, and
 `check-danger` exits with status 1 when it finds any, which makes it easy to use as a CI gate.

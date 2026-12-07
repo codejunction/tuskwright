@@ -41,25 +41,62 @@ pub fn create_script(tree: &mut Tree, old_db: &Db, new_db: &Db, settings: &Setti
     if resolver_actions.is_empty() {
         return String::new();
     }
-    let mut script = Script::new(settings, ";");
-    if let Some(tz) = &settings.time_zone {
-        script.add_statement_in(
-            format!("SET TIMEZONE TO {}", quote_string(tz)),
-            Phase::Begin,
-        );
+    let new_script = || {
+        let mut script = Script::new(settings, ";");
+        if let Some(tz) = &settings.time_zone {
+            script.add_statement_in(
+                format!("SET TIMEZONE TO {}", quote_string(tz)),
+                Phase::Begin,
+            );
+        }
+        if settings.disable_check_function_bodies {
+            script.add_statement_in("SET check_function_bodies = false", Phase::Begin);
+        }
+        if settings.add_transaction {
+            script.add_statement_in("START TRANSACTION", Phase::Begin);
+        }
+        script.add_statement_in("SET search_path = pg_catalog", Phase::Begin);
+        script
+    };
+    let mut script = new_script();
+    let mut post = settings.defer_post_data.then(new_script);
+    let deferred = fill_script(
+        &mut script,
+        post.as_mut(),
+        &resolver_actions,
+        old_db,
+        new_db,
+    );
+    let mut out = Vec::new();
+    for s in std::iter::once(&mut script).chain(post.as_mut().filter(|_| deferred)) {
+        if settings.add_transaction {
+            s.add_statement_in("COMMIT TRANSACTION", Phase::End);
+        }
+        out.push(s.full_script());
     }
-    if settings.disable_check_function_bodies {
-        script.add_statement_in("SET check_function_bodies = false", Phase::Begin);
+    out.join(&format!(
+        "
+
+{DATA_MARKER}
+
+"
+    ))
+}
+
+/// Separates the schema script from the statements held back until after a data copy
+/// (`Settings::defer_post_data`, ADR-020).
+pub const DATA_MARKER: &str = "-- Tuskwright: the data copy runs here; what follows runs after it";
+
+/// Created after the data: new indexes, triggers and foreign keys.
+fn is_post_data(st: crate::model::St) -> bool {
+    match st.kind() {
+        Kind::Index | Kind::Trigger => true,
+        Kind::Constraint => matches!(
+            kinds::constraint::con(st).kind,
+            kinds::constraint::ConKind::Fk(_)
+        ),
+        _ => false,
     }
-    if settings.add_transaction {
-        script.add_statement_in("START TRANSACTION", Phase::Begin);
-    }
-    script.add_statement_in("SET search_path = pg_catalog", Phase::Begin);
-    fill_script(&mut script, &resolver_actions, old_db, new_db);
-    if settings.add_transaction {
-        script.add_statement_in("COMMIT TRANSACTION", Phase::End);
-    }
-    script.full_script()
 }
 
 struct Ctx<'a> {
@@ -77,7 +114,15 @@ impl<'a> Ctx<'a> {
     }
 }
 
-fn fill_script(script: &mut Script, actions: &[Action], old_db: &Db, new_db: &Db) {
+/// Returns whether anything went into `post`.
+fn fill_script(
+    main: &mut Script,
+    mut post: Option<&mut Script>,
+    actions: &[Action],
+    old_db: &Db,
+    new_db: &Db,
+) -> bool {
+    let mut deferred = false;
     let cx = Ctx { old_db, new_db };
     // fillJoinableTableActions
     let mut joinable: Vec<(usize, Vec<usize>)> = Vec::new();
@@ -114,7 +159,7 @@ fn fill_script(script: &mut Script, actions: &[Action], old_db: &Db, new_db: &Db
         }
         let obj = cx.st(a.old);
         if a.state == State::Drop && !kinds::can_drop(obj) {
-            script.add_statement(format!(
+            main.add_statement(format!(
                 "-- HIDDEN: Object {} of type {} (action: {}, reason: object cannot be dropped)",
                 obj.qualified_name(),
                 obj.kind().name(),
@@ -123,6 +168,13 @@ fn fill_script(script: &mut Script, actions: &[Action], old_db: &Db, new_db: &Db
             continue;
         }
         let depcy = comment(&cx, a);
+        let script: &mut Script = match post.as_deref_mut() {
+            Some(p) if a.state == State::Create && is_post_data(obj) => {
+                deferred = true;
+                p
+            }
+            _ => &mut *main,
+        };
         match a.state {
             State::Create => {
                 if let Some(d) = &depcy {
@@ -170,6 +222,7 @@ fn fill_script(script: &mut Script, actions: &[Action], old_db: &Db, new_db: &Db
             _ => {}
         }
     }
+    deferred
 }
 
 fn add_to_drop_script(

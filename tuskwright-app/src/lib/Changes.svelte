@@ -9,6 +9,7 @@
   import { toast, fail, errText } from './toast.svelte';
   import PgToolsHint from './PgToolsHint.svelte';
   import Modal from './Modal.svelte';
+  import DataPane from './DataPane.svelte';
 
   let {
     a,
@@ -17,7 +18,8 @@
     aLabel = 'A · current',
     bLabel = 'B · desired',
     ondeployed,
-    onapplied
+    onapplied,
+    sources = []
   }: {
     a: string;
     b: string;
@@ -26,6 +28,8 @@
     bLabel?: string;
     ondeployed?: (sql: string) => Promise<void> | void;
     onapplied?: () => Promise<void> | void;
+    /** Databases the Data tab can copy rows from (when A is a database). */
+    sources?: { name: string; url: string }[];
   } = $props();
 
   let options = $state<Options>({ ...defaultOptions, ...load('tw.options', {}) });
@@ -37,9 +41,11 @@
   const checked = new SvelteSet<number>();
   const collapsed = new SvelteSet<number>();
   let selected = $state<number | null>(null);
-  let tab = $state<'object' | 'script'>('script');
+  let tab = $state<'object' | 'script' | 'data'>('script');
+  /** Rows come from here when set (the Data tab); the script then holds back post-data. */
+  let dataSource = $state('');
 
-  async function compare() {
+  async function compare(keepTab = false) {
     comparing = true;
     error = '';
     try {
@@ -49,7 +55,7 @@
       collapsed.clear();
       for (const n of r.nodes) checked.add(n.id);
       selected = null;
-      tab = 'script';
+      if (!keepTab) tab = 'script';
     } catch (e) {
       error = errText(e);
       compared = null;
@@ -144,7 +150,7 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     const ids = [...checked];
-    const opts = $state.snapshot(options);
+    const opts = { ...$state.snapshot(options), data: !!dataSource };
     if (!compared) {
       script = null;
       return;
@@ -227,7 +233,7 @@
       {/if}
     </div>
     <div class="grow"></div>
-    <button class="btn ghost" onclick={compare} disabled={comparing} title="Compare again">
+    <button class="btn ghost" onclick={() => compare()} disabled={comparing} title="Compare again">
       {#if comparing}<span class="spinner"></span>{/if} Refresh
     </button>
     <div class="menu-wrap">
@@ -247,7 +253,11 @@
         </div>
       {/if}
     </div>
-    {#if compared?.aKind === 'database'}
+    {#if compared?.aKind === 'database' && dataSource}
+      <button class="btn primary" onclick={() => (tab = 'data')} title="Runs from the Data tab: schema, data, then indexes and keys">
+        Deploy with data…
+      </button>
+    {:else if compared?.aKind === 'database'}
       <button class="btn primary" disabled={empty || busy} onclick={() => { acknowledged = false; confirming = true; }}>
         Deploy…
       </button>
@@ -336,6 +346,11 @@
           <button class:on={tab === 'script'} onclick={() => (tab = 'script')}>
             Script {#if script?.dangers.length}<span class="badge warn">{script.dangers.length}</span>{/if}
           </button>
+          {#if compared.aKind === 'database'}
+            <button class:on={tab === 'data'} onclick={() => (tab = 'data')}>
+              Data {#if dataSource}<span class="badge on">on</span>{/if}
+            </button>
+          {/if}
           <div class="grow"></div>
           {#if tab === 'script'}
             <span class="muted small">{building ? 'Updating…' : ''}</span>
@@ -343,7 +358,27 @@
             <button class="btn" disabled={empty} onclick={save}>Save…</button>
           {/if}
         </nav>
-        {#if tab === 'object'}
+        {#if compared.aKind === 'database'}
+          <div class="pane" style:display={tab === 'data' ? null : 'none'}>
+            <DataPane
+              target={a}
+              {sources}
+              sql={script?.sql ?? ''}
+              dangers={script?.dangers ?? []}
+              bind:source={dataSource}
+              ondone={async (summary) => {
+                await ondeployed?.(`${script?.sql ?? ''}
+
+${summary}
+`);
+                await compare(true);
+              }}
+            />
+          </div>
+        {/if}
+        {#if tab === 'data'}
+          <!-- the Data tab stays mounted above, so a run keeps its progress -->
+        {:else if tab === 'object'}
           <div class="pane">
             {#if selectedNode}
               <div class="obj-head">
@@ -470,6 +505,7 @@
   .tabs > button.on { color: var(--text); border-bottom-color: var(--accent); }
   .badge { font-size: 10.5px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-grid; place-items: center; }
   .badge.warn { background: var(--danger-soft); color: var(--danger); }
+  .badge.on { background: var(--accent-soft); color: var(--accent-strong); }
   .pane { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 12px 14px 14px; gap: 10px; }
   .obj-head { display: flex; align-items: center; gap: 10px; }
   .obj-head strong { font-family: var(--mono); font-size: 13px; }

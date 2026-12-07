@@ -3,7 +3,7 @@
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use tuskwright::{Settings, danger, live, project};
+use tuskwright::{Settings, danger, datamove, live, project};
 
 #[derive(Parser)]
 #[command(
@@ -48,6 +48,8 @@ enum Cmd {
         allow: Vec<String>,
         #[command(flatten)]
         opts: ScriptOpts,
+        #[command(flatten)]
+        data: DataOpts,
     },
     /// Run a SQL script on a database.
     Apply {
@@ -120,6 +122,105 @@ struct ScriptOpts {
     time_zone: Option<String>,
 }
 
+/// Copying rows along with the schema (`deploy --data-from`).
+#[derive(Args)]
+struct DataOpts {
+    /// Also copy the rows of this database: the schema first, then the data in parallel
+    /// batches, then new indexes, foreign keys and triggers, sequences and ANALYZE.
+    #[arg(long, value_name = "URL")]
+    data_from: Option<String>,
+    /// Only these tables (schema.table, comma-separated). Default: every table both have.
+    #[arg(long, value_delimiter = ',', requires = "data_from")]
+    tables: Vec<String>,
+    /// Connections to each database copying at the same time.
+    #[arg(long, default_value_t = 4, requires = "data_from")]
+    workers: usize,
+    /// Rows per batch, estimated from the source's statistics.
+    #[arg(long, default_value_t = 50_000, requires = "data_from")]
+    batch_rows: u64,
+    /// Empty the copied tables in the target first (TRUNCATE).
+    #[arg(long, requires = "data_from")]
+    truncate: bool,
+    /// Run without triggers and foreign key checks (session_replication_role = replica;
+    /// needs a superuser or that privilege).
+    #[arg(long, requires = "data_from")]
+    skip_triggers: bool,
+    /// Write the migration as a bash script for psql instead of running it.
+    #[arg(long, value_name = "FILE", requires = "data_from")]
+    script: Option<PathBuf>,
+}
+
+impl DataOpts {
+    fn options(&self) -> datamove::DataOptions {
+        datamove::DataOptions {
+            tables: self.tables.clone(),
+            workers: self.workers,
+            batch_rows: self.batch_rows,
+            truncate: self.truncate,
+            skip_triggers: self.skip_triggers,
+        }
+    }
+}
+
+fn print_plan(plan: &datamove::Plan) {
+    eprintln!(
+        "data: {} table(s), {} batch(es), {} level(s), {} worker(s)",
+        plan.tables.len(),
+        plan.batch_count(),
+        plan.levels(),
+        plan.options.workers
+    );
+    for t in &plan.tables {
+        let rows = if t.rows < 0 {
+            "?".to_owned()
+        } else {
+            format!("~{}", t.rows)
+        };
+        eprintln!(
+            "  level {}  {}  {rows} rows  {} batch(es)",
+            t.level + 1,
+            t.key(),
+            t.batches.len()
+        );
+        for n in &t.notes {
+            eprintln!("    note: {n}");
+        }
+    }
+    for w in &plan.warnings {
+        eprintln!("warning: {w}");
+    }
+    for s in &plan.skipped {
+        eprintln!("skipped: {s}");
+    }
+}
+
+/// Runs a planned migration, printing progress until it ends.
+fn run_data(source: &str, target: &str, plan: datamove::Plan, sql: &str) -> Result<(), String> {
+    let batches = plan.batch_count();
+    let id = datamove::start(source, target, plan, sql)?;
+    let mut last = String::new();
+    loop {
+        let p = datamove::progress(&id)?;
+        let done: usize = p.tables.iter().map(|t| t.done).sum();
+        let rows: u64 = p.tables.iter().map(|t| t.rows).sum();
+        let line = format!("{}: {done}/{batches} batches, {rows} rows", p.phase);
+        if line != last {
+            eprintln!("{line}");
+            last = line;
+        }
+        if p.finished {
+            return match p.error {
+                Some(e) => Err(e),
+                None => {
+                    eprintln!("migrated in {:.1}s", p.millis as f64 / 1000.0);
+                    Ok(())
+                }
+            };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
 impl ScriptOpts {
     fn settings(&self) -> Settings {
         let mut s = Settings::default();
@@ -186,11 +287,36 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             dry_run,
             allow,
             opts,
+            data,
         } => {
-            let s = opts.settings();
+            let mut s = opts.settings();
+            s.defer_post_data = data.data_from.is_some();
             let target = live::load(&db, &s).map_err(|e| e.to_string())?;
             let wanted = tuskwright::load_source(&source, &s).map_err(|e| e.to_string())?;
             let script = tuskwright::diff_dbs(&target, &wanted, &s);
+            if let Some(from) = &data.data_from {
+                let plan = datamove::plan(from, &db, &wanted, &data.options())?;
+                print_plan(&plan);
+                if let Some(p) = &data.script {
+                    std::fs::write(p, datamove::shell_script(&plan, &script))
+                        .map_err(|e| format!("{}: {e}", p.display()))?;
+                    eprintln!("wrote {}", p.display());
+                    return Ok(ExitCode::SUCCESS);
+                }
+                println!("{script}");
+                let dangers = danger::check(&script, &allowed(&allow)?)?;
+                if !dangers.is_empty() {
+                    let names: Vec<&str> = dangers.iter().map(|d| d.name()).collect();
+                    return Err(format!(
+                        "not deployed: the script has {} (allow with --allow)",
+                        names.join(", ")
+                    ));
+                }
+                if !dry_run {
+                    run_data(from, &db, plan, &script)?;
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             if script.trim().is_empty() {
                 eprintln!("the database is up to date");
                 return Ok(ExitCode::SUCCESS);

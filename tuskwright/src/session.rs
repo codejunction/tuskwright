@@ -23,6 +23,8 @@ pub struct Options {
     pub no_check_bodies: bool,
     pub ignore_column_order: bool,
     pub ignore_privileges: bool,
+    /// A data copy follows: new indexes, triggers and foreign keys go after it (ADR-020).
+    pub data: bool,
 }
 
 impl Options {
@@ -37,6 +39,7 @@ impl Options {
         s.disable_check_function_bodies = self.no_check_bodies;
         s.ignore_column_order = self.ignore_column_order;
         s.ignore_privileges = self.ignore_privileges;
+        s.defer_post_data = self.data;
         s
     }
 }
@@ -186,6 +189,15 @@ impl Session {
         }
     }
 
+    /// Plans copying the rows of database `source` into A, whose schema becomes B's.
+    pub fn data_plan(
+        &self,
+        source: &str,
+        opts: &crate::datamove::DataOptions,
+    ) -> Result<crate::datamove::Plan, String> {
+        crate::datamove::plan(source, &self.deploy_target()?, &self.b.1, opts)
+    }
+
     /// Writes B's version of the selected objects into project A; returns files written.
     pub fn update_project(&self, ids: &[usize]) -> Result<usize, String> {
         let dir = Path::new(&self.a.0);
@@ -231,5 +243,46 @@ mod tests {
         let (x, y) = s.object_sql(t.id).unwrap();
         assert!(x.unwrap().contains("a integer") && y.unwrap().contains("b text"));
         assert!(s.deploy_target().is_err() && s.update_project(&all).is_err());
+    }
+
+    #[test]
+    fn data_mode_holds_back_indexes_triggers_and_foreign_keys() {
+        let mut opts = Options {
+            transaction: true,
+            ..Default::default()
+        };
+        let load = |sql: &str| crate::loader::load(sql, &opts.settings()).unwrap();
+        let a = load("CREATE TABLE public.p (id integer, CONSTRAINT p_pkey PRIMARY KEY (id));");
+        let b = load(
+            "CREATE TABLE public.p (id integer, CONSTRAINT p_pkey PRIMARY KEY (id));
+             CREATE TABLE public.c (id integer, p integer, CONSTRAINT c_pkey PRIMARY KEY (id));
+             ALTER TABLE public.c ADD CONSTRAINT c_p_fkey FOREIGN KEY (p) REFERENCES public.p (id);
+             CREATE INDEX c_p ON public.c USING btree (p);
+             CREATE FUNCTION public.f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+             CREATE TRIGGER t BEFORE INSERT ON public.c FOR EACH ROW EXECUTE FUNCTION public.f();",
+        );
+        let s = Session::new("a".into(), a, "b".into(), b, &opts);
+        let all: Vec<usize> = s.nodes().iter().map(|n| n.id).collect();
+        let plain = s.script(&all, &opts).unwrap().sql;
+        assert!(!plain.contains(crate::convert::DATA_MARKER));
+        opts.data = true;
+        let sql = s.script(&all, &opts).unwrap().sql;
+        let (pre, post) = crate::datamove::split(&sql);
+        assert!(
+            pre.contains("CREATE TABLE public.c") && pre.contains("c_pkey"),
+            "{sql}"
+        );
+        for held in ["CREATE INDEX c_p", "FOREIGN KEY", "CREATE TRIGGER t"] {
+            assert!(post.contains(held) && !pre.contains(held), "{held}: {sql}");
+        }
+        // Each part is its own transaction.
+        assert!(
+            pre.starts_with("START TRANSACTION") && pre.ends_with("COMMIT TRANSACTION;"),
+            "{pre}"
+        );
+        assert!(
+            post.starts_with("START TRANSACTION") && post.ends_with("COMMIT TRANSACTION;"),
+            "{post}"
+        );
     }
 }

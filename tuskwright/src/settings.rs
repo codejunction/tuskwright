@@ -41,6 +41,9 @@ pub struct Settings {
     pub ignore_column_order: bool,
     pub print_using: bool,
     pub data_movement_mode: bool,
+    /// Tuskwright: hold back the creation of new indexes, triggers and foreign keys until
+    /// after a data copy (ADR-020); they follow `convert::DATA_MARKER` in the script.
+    pub defer_post_data: bool,
     pub selected_only: bool,
     pub stop_not_allowed: bool,
     pub ignore_privileges: bool,
@@ -70,6 +73,7 @@ impl Default for Settings {
             ignore_column_order: false,
             print_using: true,
             data_movement_mode: false,
+            defer_post_data: false,
             selected_only: false,
             stop_not_allowed: false,
             ignore_privileges: false,

@@ -7,7 +7,8 @@
 async (page) => {
   const BASE = 'http://localhost:7070';
   const TOKEN = 'devtoken';
-  const DB = 'postgres://postgres@127.0.0.1:54329/shop';
+  const SERVER = 'postgres://postgres@127.0.0.1:54329';
+  const DB = `${SERVER}/shop`;
   const DIR = 'D:\\demo\\shop'; // must not exist yet
   const OUT = 'docs/screenshots';
 
@@ -90,7 +91,7 @@ ALTER VIEW sales.top_customers OWNER TO postgres;
       set('tw.projects', [dir]);
       set('tw.lastProject', null);
       set('tw.activity', 'explorer');
-      set(`tw.targets:${dir}`, [{ name: 'staging', url: db }]);
+      set(`tw.targets:${dir}`, [{ name: 'staging', url: db }, { name: 'new', url: db + '_new' }]);
       if (token) sessionStorage.setItem('tuskwright-token', token);
     },
     [DIR, DB]
@@ -151,5 +152,40 @@ GROUP BY c.name;`);
   await page.locator('.change .open', { hasText: 'customer.sql' }).click();
   await page.locator('.change', { hasText: 'customer.sql' }).hover();
   await shot('git');
-  return 'captured home, editor, publish-light, publish-dark, script, query, git';
+
+  // ---- data migration: publish to an empty database with the rows of staging
+  const sql = async (target, text) => {
+    const r = await api('runQuery', { target, text });
+    if (r.error) throw new Error(r.error);
+  };
+  await sql(`${SERVER}/postgres`, 'DROP DATABASE IF EXISTS shop_new');
+  await sql(`${SERVER}/postgres`, 'CREATE DATABASE shop_new');
+  await sql(DB, `INSERT INTO sales.orders (customer_id, total, created)
+    SELECT 1 + g % 7, (g % 500) + 0.99, now() - g * interval '1 minute' FROM generate_series(1, 600000) g;
+    ANALYZE sales.orders, sales.customer, sales.product;`);
+  await page.getByLabel('Target database').selectOption({ label: 'new' });
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.locator('nav.tabs button', { hasText: 'Data' }).click();
+  await page.getByLabel('Data source').selectOption({ label: 'staging' });
+  await page.locator('.summary').waitFor({ timeout: 30000 });
+  await page.locator('.knobs input[type=number]').nth(1).fill('20000');
+  await page.getByRole('button', { name: 'Plan again' }).click();
+  await page.getByRole('button', { name: 'Refresh plan' }).waitFor();
+  await page.getByRole('button', { name: 'Run migration…' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Run' }).click();
+  // Mid-run: some batches of sales.orders done, some not.
+  await page
+    .waitForFunction(
+      () => {
+        const row = [...document.querySelectorAll('.list .row')].find((r) => r.textContent.includes('sales.orders'));
+        const m = row?.textContent.match(/(\d+)\/(\d+)/);
+        return m && +m[1] > 8 && +m[1] < +m[2] - 6;
+      },
+      null,
+      { timeout: 30000, polling: 50 }
+    )
+    .catch(() => {});
+  await page.screenshot({ path: `${OUT}/data.png` });
+  await page.getByText('Back to the plan').waitFor({ timeout: 60000 });
+  return 'captured home, editor, publish-light, publish-dark, script, query, git, data';
 }

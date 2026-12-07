@@ -381,6 +381,18 @@ pub struct Args {
     pub id: String,
     pub cols: u16,
     pub rows: u16,
+    /// A data migration: `{ plan, sql }`, and `source` and `target` to run it.
+    pub data: serde_json::Value,
+}
+
+#[derive(serde::Deserialize)]
+struct DataRun {
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    target: String,
+    plan: crate::datamove::Plan,
+    sql: String,
 }
 
 /// The workspace calls the desktop and web shells share; `None` for an unknown command.
@@ -424,6 +436,15 @@ pub fn call(cmd: &str, a: Args) -> Option<Result<serde_json::Value, String>> {
             crate::terminal::close(&a.id);
             Ok(json!({}))
         }
+        "dataScript" => serde_json::from_value::<DataRun>(a.data)
+            .map_err(|e| e.to_string())
+            .map(|d| json!({ "text": crate::datamove::shell_script(&d.plan, &d.sql) })),
+        "dataRun" => serde_json::from_value::<DataRun>(a.data)
+            .map_err(|e| e.to_string())
+            .and_then(|d| crate::datamove::start(&d.source, &d.target, d.plan, &d.sql))
+            .map(|id| json!({ "id": id })),
+        "dataProgress" => crate::datamove::progress(&a.id).and_then(|p| v(to_value(p))),
+        "dataStop" => crate::datamove::stop(&a.id).map(|_| json!({})),
         "buildProject" => build(&a.dir).and_then(|b| v(to_value(b))),
         "recordDeployment" => {
             record_deployment(&a.dir, &a.stamp, &a.target, &a.text).map(|p| json!({ "path": p }))

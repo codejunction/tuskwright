@@ -3,6 +3,7 @@
 
 pub mod convert;
 pub mod danger;
+pub mod datamove;
 pub mod dbtools;
 pub mod diff;
 pub mod git;

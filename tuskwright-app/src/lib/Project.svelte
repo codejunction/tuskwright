@@ -637,6 +637,7 @@
                 heading="Publish {name} to {t.target.name}"
                 aLabel="{t.target.name} · database"
                 bLabel="{name} · project"
+                sources={targets.filter((x) => x.url !== t.target.url)}
                 ondeployed={(sql) => recordDeployment(t.target, sql)}
               />
             {:else}
