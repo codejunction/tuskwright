@@ -521,9 +521,9 @@
   .select-all span { flex: 1; }
   .link { border: 0; background: none; color: var(--accent); padding: 0; font-size: 12px; }
   .tree { overflow: auto; padding: 4px 0 12px; flex: 1; }
-  .row { display: flex; align-items: center; gap: 6px; height: 28px; padding-right: 10px; border-left: 2px solid transparent; outline-offset: -2px; }
+  .row { display: flex; align-items: center; gap: 6px; height: 28px; padding-right: 10px; outline-offset: -2px; }
   .row:hover { background: var(--hover); }
-  .row.sel { background: var(--accent-soft); border-left-color: var(--accent); }
+  .row.sel { background: var(--accent-soft); }
   .row input { accent-color: var(--accent); margin: 0; flex: none; }
   .twisty { width: 16px; height: 16px; flex: none; display: grid; place-items: center; border: 0; background: none; padding: 0; color: var(--muted); }
   .twisty svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; transition: transform 0.12s; }

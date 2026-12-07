@@ -912,9 +912,9 @@
   .empty { padding: 24px 16px; color: var(--muted); display: grid; gap: 10px; justify-items: start; }
   .empty p { margin: 0; }
   .history-list { overflow: auto; padding-bottom: 8px; flex: 1; min-height: 0; }
-  .hrow { display: grid; gap: 1px; width: 100%; padding: 5px 12px; border: 0; background: none; text-align: left; border-left: 2px solid transparent; }
+  .hrow { display: grid; gap: 1px; width: 100%; padding: 5px 12px; border: 0; background: none; text-align: left; }
   .hrow:hover { background: var(--hover); }
-  .hrow.on { background: var(--accent-soft); border-left-color: var(--accent); }
+  .hrow.on { background: var(--accent-soft); }
   .hrow .sql { font: 12px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .hrow .meta { font-size: 11px; color: var(--faint); }
   .hrow b { color: var(--added); }
@@ -982,7 +982,7 @@
   .job .link-plain { text-decoration: underline; }
   .pipeline { display: grid; gap: 2px; padding: 4px 10px 12px; overflow: auto; }
   .env { display: grid; gap: 3px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
-  .env.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+  .env.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
   .env-name { border: 0; background: none; padding: 0; text-align: left; font-weight: 700; font-size: 13px; color: var(--text); display: flex; align-items: center; gap: 6px; }
   .env-name:disabled { color: var(--muted); }
   .cur { font: 600 10px var(--sans, inherit); padding: 1px 6px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-strong); }

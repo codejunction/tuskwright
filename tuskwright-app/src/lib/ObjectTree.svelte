@@ -124,10 +124,10 @@
   .node.schema .label { font-weight: 600; }
   .node.kind { padding-left: 22px; color: var(--muted); }
   .node em { font-style: normal; font-size: 11px; color: var(--faint); }
-  .node.file { padding-left: 54px; border-left: 2px solid transparent; }
+  .node.file { padding-left: 54px; }
   .node.file .label { font-family: var(--mono); font-size: 12px; }
   .node.file.top { padding-left: 30px; }
-  .node.file.on { background: var(--accent-soft); border-left-color: var(--accent); }
+  .node.file.on { background: var(--accent-soft); }
   .node :global(.act) { border: 0; background: none; color: var(--muted); min-width: 20px; height: 20px; border-radius: 4px; opacity: 0; font-size: 12px; line-height: 1; padding: 0 4px; flex: none; }
   .node .act { font-size: 15px; }
   .node:hover :global(.act), .node :global(.act:focus-visible) { opacity: 1; }
