@@ -58,7 +58,7 @@ the scripts offer to download the PostgreSQL client tools for Tuskwright (see
 
 | Variable | Effect |
 |---|---|
-| `TUSKWRIGHT_VERSION` | Install a given release, e.g. `v0.1.1` (default: latest) |
+| `TUSKWRIGHT_VERSION` | Install a given release, e.g. `v0.1.2` (default: latest) |
 | `TUSKWRIGHT_INSTALL` | Install into another folder (default: where it is already installed) |
 | `TUSKWRIGHT_PG_TOOLS` | `1` downloads the PostgreSQL client tools when `pg_dump` is missing, `0` skips them (default: ask) |
 | `TUSKWRIGHT_FORCE` | `1` reinstalls when that version is already installed |
