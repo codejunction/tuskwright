@@ -195,5 +195,24 @@ GROUP BY c.name;`);
     .catch(() => {});
   await page.screenshot({ path: `${OUT}/data.png` });
   await page.getByText('Back to the plan').waitFor({ timeout: 60000 });
-  return 'captured home, editor, publish-light, publish-dark, script, query, git, environments, data';
+
+  // ---- tracking: staging's drift check, then its rollback choices
+  await page.waitForTimeout(4500); // let the "Migrated" toast go
+  await page.getByRole('button', { name: 'Check for changes made by hand' }).last().click();
+  await page.getByText('Matches its last deployment').waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Roll back…' }).last().click();
+  await shot('rollback');
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+
+  // ---- the plan of the query, now over 600,000 orders
+  await page.getByRole('tab', { name: /Query 1/ }).click();
+  await page.getByRole('button', { name: 'Explain analyze' }).click();
+  await page.locator('.plan .step').first().waitFor({ timeout: 30000 });
+  await shot('explain');
+
+  // ---- schema docs with the ER diagram
+  await page.getByRole('button', { name: 'Docs', exact: true }).click();
+  await page.getByText('Diagram').waitFor({ timeout: 30000 });
+  await shot('docs');
+  return 'captured home, editor, publish-light, publish-dark, script, query, git, environments, data, rollback, explain, docs';
 }
