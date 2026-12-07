@@ -3,15 +3,15 @@
   // side, and the script that turns A into B. Deploys it when A is a database; writes B's
   // objects into A when A is a project.
   import { SvelteSet } from 'svelte/reactivity';
-  import { api, saveText, type Compared, type Node, type Options, type Script } from './api';
+  import { api, envApi, saveText, type Compared, type Loss, type Node, type Options, type Script } from './api';
   import { sqlView, mergeView } from './cm';
-  import { load, store, defaultOptions, optionLabels, mask } from './prefs';
+  import { load, store, defaultOptions, optionLabels, mask, isUrl } from './prefs';
   import { toast, fail, errText } from './toast.svelte';
   import PgToolsHint from './PgToolsHint.svelte';
   import Modal from './Modal.svelte';
   import DataPane from './DataPane.svelte';
   import { untrack } from 'svelte';
-  import { jobs, migrating, type JobMeta } from './job.svelte';
+  import { jobs, migrating, ensureBaseline, type JobMeta } from './job.svelte';
 
   let {
     a,
@@ -186,6 +186,27 @@
     }, 120);
   });
 
+  /** What the script loses, with the rows in A that hold data there (ADR-023). */
+  let losses = $state<Loss[] | null>(null);
+  $effect(() => {
+    const s = script;
+    losses = null;
+    if (!s?.dangers.length) return;
+    envApi.losses(s.sql, isUrl(a) ? a : '').then((l) => {
+      if (script === s) losses = l;
+    }, fail);
+  });
+  const lostRows = $derived((losses ?? []).reduce((n, l) => n + (l.rows ?? 0), 0));
+  const lossText: Record<string, string> = {
+    DROP_TABLE: 'Drops table',
+    DROP_COLUMN: 'Drops column',
+    ALTER_COLUMN: 'Changes the type of',
+    RESTART_WITH: 'Restarts sequence',
+    UPDATE: 'Updates rows of'
+  };
+  const rowsText = (l: Loss) =>
+    l.rows === null ? '' : l.rows > 1_000_000 ? 'over 1,000,000 rows' : `${l.rows.toLocaleString()} row${l.rows === 1 ? '' : 's'}${l.danger.endsWith('COLUMN') ? ' with a value' : ''}`;
+
   const empty = $derived(!script || !script.sql.trim());
   const selectedNode = $derived(selected !== null ? byId.get(selected) : undefined);
   const changeLabel = { added: 'Added', removed: 'Removed', changed: 'Changed' } as const;
@@ -211,6 +232,7 @@
     busy = true;
     try {
       const sql = script.sql;
+      if (job) await ensureBaseline(job.dir, job.targetName, a);
       await api.deploy(sql);
       confirming = false;
       toast('Deployed');
@@ -438,9 +460,10 @@
             {#if script?.dangers.length}
               <div class="dangers" role="status">
                 <svg viewBox="0 0 16 16"><path d="M8 1.5l7 12.5H1z M8 6v4 M8 11.5v1" /></svg>
-                <span>This script can lose data:</span>
+                <span>This script can lose data{lostRows ? ` (${lostRows.toLocaleString()} rows hold data there)` : ''}:</span>
                 {#each script.dangers as d (d)}<span class="tag">{d.replace('_', ' ')}</span>{/each}
               </div>
+              {@render lossList()}
             {/if}
             <div class="editor">
               {#if empty}
@@ -458,6 +481,18 @@
   {/if}
 </div>
 
+{#snippet lossList()}
+  {#if losses?.length}
+    <ul class="losses">
+      {#each losses as l, i (i)}
+        <li>{lossText[l.danger] ?? l.danger} <code>{l.object}</code>{#if rowsText(l)}<b>{rowsText(l)}</b>{/if}</li>
+      {/each}
+    </ul>
+  {:else if losses === null}
+    <p class="small muted">Counting the rows it touches…</p>
+  {/if}
+{/snippet}
+
 {#if confirming && script}
   <Modal title="Deploy?" onclose={() => (confirming = false)}>
     <p>The script runs on <code>{mask(a)}</code> as one batch.</p>
@@ -466,7 +501,9 @@
         <span>It can lose data:</span>
         {#each script.dangers as d (d)}<span class="tag">{d.replace('_', ' ')}</span>{/each}
       </div>
-      <label class="ack"><input type="checkbox" bind:checked={acknowledged} /> I understand and want to deploy anyway</label>
+      {@render lossList()}
+      <p class="small">A rollback brings back the schema, not the rows: back up the data first if you need it.</p>
+      <label class="ack"><input type="checkbox" bind:checked={acknowledged} /> {lostRows ? `I understand ${lostRows.toLocaleString()} rows of data will be lost` : 'I understand and want to deploy anyway'}</label>
     {/if}
     {#snippet foot()}
       <button class="btn" onclick={() => (confirming = false)}>Cancel</button>
@@ -559,6 +596,8 @@
   .merge :global(.cm-mergeView) { height: 100%; }
   .placeholder { display: grid; place-items: center; height: 100%; color: var(--muted); padding: 24px; text-align: center; }
   .dangers { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-radius: 8px; background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+  .losses { margin: 6px 0 0; padding: 0 0 0 18px; font-size: 12.5px; display: grid; gap: 3px; }
+  .losses b { margin-left: 8px; color: var(--danger); font-weight: 600; }
   .dangers svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; }
   .tag { font: 600 10.5px var(--mono); padding: 2px 7px; border-radius: 4px; background: color-mix(in srgb, var(--danger) 14%, transparent); }
   .ack { display: flex; gap: 8px; align-items: center; font-size: 13px; }

@@ -6,6 +6,8 @@ pub mod danger;
 pub mod datamove;
 pub mod dbtools;
 pub mod diff;
+pub mod docs;
+pub mod envs;
 pub mod git;
 pub mod graph;
 pub mod java;

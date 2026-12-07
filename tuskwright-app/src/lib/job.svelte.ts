@@ -1,12 +1,12 @@
 // The data migration that runs in the background (ADR-021). It lives here, not in a tab, so
 // switching tabs or projects does not lose it, and the page finds it again after a reload.
 // One at a time: the server refuses deploys and other runs until it finishes or is stopped.
-import { data, project, type DataPlan, type DataProgress } from './api';
+import { data, project, envApi, type DataPlan, type DataProgress } from './api';
 import { mask } from './prefs';
 import { toast, fail } from './toast.svelte';
 
 /** Where to record the deployment when the run succeeds. */
-export type JobMeta = { dir: string; project: string; targetName: string; sql: string; /** A promotion: the environment the rows come from. */ from?: string };
+export type JobMeta = { dir: string; project: string; targetName: string; sql: string; /** A promotion: the environment the rows come from. */ from?: string; /** The commit deployed, when not the project's HEAD. */ commit?: string };
 export type Job = {
   id: string;
   source: string;
@@ -26,11 +26,34 @@ export const jobs = $state<{ job: Job | null; /** Bumped when a run records a de
 /** A migration is running: deploys wait. */
 export const migrating = () => !!jobs.job && !jobs.job.progress?.finished;
 
-/** Writes a deployment into the project's history. */
-export async function recordDeployment(dir: string, projectName: string, t: { name: string; url: string }, sql: string) {
+const safe = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, '_');
+/** `<stamp>_<env>`: a deployment and the snapshot taken after it share it. */
+export const stampOf = (path: string) => path.split('/').pop()!.replace(/(\.baseline)?\.sql$/, '');
+/** The snapshots (or deployments) of environment `env`, newest first. */
+export const ofEnv = (all: string[], env: string) => all.filter((p) => stampOf(p).endsWith('_' + safe(env)));
+
+/** Before an environment's first deployment: keeps its schema, a state a rollback can return to. */
+export async function ensureBaseline(dir: string, env: string, url: string) {
+  if (ofEnv(await envApi.snapshots(dir), env).length) return;
+  await envApi.snapshot(dir, `${safe(new Date().toISOString().slice(0, 19) + 'Z')}_${safe(env)}.baseline`, url);
+}
+
+/** Writes a deployment into the project's history, with the commit it came from (`commit`, or
+ * the project's HEAD) and what it lost, then snapshots the environment's schema (ADR-023). */
+export async function recordDeployment(dir: string, projectName: string, t: { name: string; url: string }, sql: string, commit?: string) {
   const stamp = new Date().toISOString().slice(0, 19) + 'Z';
-  const header = `-- Deployed by Tuskwright\n-- Project: ${projectName}\n-- Target: ${t.name} (${mask(t.url)})\n-- At: ${stamp}\n\n`;
+  if (commit === undefined) {
+    const h = await envApi.head(dir).catch(() => null);
+    commit = h ? h.hash + (h.dirty ? ' (with changes not committed)' : '') : '';
+  }
+  const lost = await envApi.losses(sql).catch(() => []);
+  const header =
+    `-- Deployed by Tuskwright\n-- Project: ${projectName}\n-- Target: ${t.name} (${mask(t.url)})\n-- At: ${stamp}\n` +
+    (commit ? `-- Commit: ${commit}\n` : '') +
+    lost.map((l) => `-- Lost: ${l.danger.replace('_', ' ')} ${l.object}\n`).join('') +
+    '\n';
   await project.recordDeployment(dir, stamp, t.name, header + sql);
+  await envApi.snapshot(dir, `${safe(stamp)}_${safe(t.name)}`, t.url).catch(fail);
 }
 
 let poll: ReturnType<typeof setInterval> | undefined;
@@ -59,7 +82,7 @@ function watch(job: Job) {
         `${job.plan.options.workers} worker(s), ${secs} s\n` +
         p.tables.map((t) => `--   ${t.table}: ${t.rows} row(s)`).join('\n');
       const from = job.meta.from ? `-- Promoted from ${job.meta.from}\n\n` : '';
-      await recordDeployment(job.meta.dir, job.meta.project, { name: job.meta.targetName, url: job.target }, `${from}${job.meta.sql}\n\n${summary}\n`);
+      await recordDeployment(job.meta.dir, job.meta.project, { name: job.meta.targetName, url: job.target }, `${from}${job.meta.sql}\n\n${summary}\n`, job.meta.commit);
       jobs.recorded++;
     } catch (e) {
       clearInterval(poll);
@@ -69,6 +92,7 @@ function watch(job: Job) {
 }
 
 export async function startJob(source: string, target: string, plan: DataPlan, meta: JobMeta) {
+  await ensureBaseline(meta.dir, meta.targetName, target);
   const id = await data.run(source, target, plan, meta.sql, meta);
   jobs.job = { id, source, target, plan, meta, progress: null, stopping: false };
   watch(jobs.job);

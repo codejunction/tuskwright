@@ -10,6 +10,8 @@ use std::path::{Component, Path, PathBuf};
 
 /// Where deployment scripts are recorded, relative to the project.
 pub const HISTORY_DIR: &str = ".tuskwright/deployments";
+/// The schema of an environment after each deployment, and before its first one (ADR-023).
+pub const SNAPSHOT_DIR: &str = ".tuskwright/snapshots";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -346,11 +348,46 @@ pub fn record_deployment(
     Ok(rel)
 }
 
-/// Recorded deployments, newest first.
-pub fn deployments(dir: &str) -> Result<Vec<String>, String> {
+/// Writes the schema of database `url` as snapshot `name` (`<stamp>_<env>`, or
+/// `<stamp>_<env>.baseline` before an environment's first deployment).
+pub fn snapshot(dir: &str, name: &str, url: &str) -> Result<String, String> {
+    let rel = format!("{SNAPSHOT_DIR}/{name}.sql");
+    write(
+        dir,
+        &rel,
+        &crate::live::dump_schema(url).map_err(|e| e.to_string())?,
+    )?;
+    Ok(rel)
+}
+
+/// Differences between a snapshot and database `url`: the changes made since it was taken.
+pub fn drift(dir: &str, snapshot: &str, url: &str) -> Result<usize, String> {
+    drift_nodes(dir, snapshot, url).map(|n| n.len())
+}
+
+/// The differences between a snapshot and database `url`: objects whose own SQL differs (a
+/// table that only holds a changed index is left out, the index is listed).
+pub fn drift_nodes(
+    dir: &str,
+    snapshot: &str,
+    url: &str,
+) -> Result<Vec<crate::session::Node>, String> {
+    let file = inside(Path::new(dir), snapshot)?
+        .to_string_lossy()
+        .into_owned();
+    let opts = crate::session::Options::default();
+    let (a, b) = crate::session::load(&file, url, &opts)?;
+    let s = crate::session::Session::new(file, a, url.to_owned(), b, &opts);
+    Ok(s.nodes()
+        .into_iter()
+        .filter(|n| n.change != "changed" || s.object_sql(n.id).is_ok_and(|(x, y)| x != y))
+        .collect())
+}
+
+fn list(dir: &str, sub: &str) -> Result<Vec<String>, String> {
     let root = Path::new(dir);
     require_project(root)?;
-    let h = root.join(HISTORY_DIR);
+    let h = root.join(sub);
     if !h.is_dir() {
         return Ok(Vec::new());
     }
@@ -359,10 +396,15 @@ pub fn deployments(dir: &str) -> Result<Vec<String>, String> {
         .filter_map(Result::ok)
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n.ends_with(".sql"))
-        .map(|n| format!("{HISTORY_DIR}/{n}"))
+        .map(|n| format!("{sub}/{n}"))
         .collect();
     names.sort_unstable_by(|a, b| b.cmp(a));
     Ok(names)
+}
+
+/// Recorded deployments, newest first.
+pub fn deployments(dir: &str) -> Result<Vec<String>, String> {
+    list(dir, HISTORY_DIR)
 }
 
 /// Arguments of the workspace calls, as the UI sends them.
@@ -377,6 +419,9 @@ pub struct Args {
     pub name: String,
     pub stamp: String,
     pub target: String,
+    /// Commits to compare (`gitBehind`).
+    pub from: String,
+    pub to: String,
     /// A running query or a terminal.
     pub id: String,
     pub cols: u16,
@@ -454,6 +499,27 @@ pub fn call(cmd: &str, a: Args) -> Option<Result<serde_json::Value, String>> {
             record_deployment(&a.dir, &a.stamp, &a.target, &a.text).map(|p| json!({ "path": p }))
         }
         "deployments" => deployments(&a.dir).map(|d| json!(d)),
+        "snapshots" => list(&a.dir, SNAPSHOT_DIR).map(|d| json!(d)),
+        "snapshot" => snapshot(&a.dir, &a.name, &a.target).map(|p| json!({ "path": p })),
+        "drift" => drift(&a.dir, &a.path, &a.target).map(|n| json!({ "differences": n })),
+        // What a script would lose: each object, and its rows when `target` is a database.
+        "losses" => crate::danger::losses(&a.text).map(|mut l| {
+            if crate::live::is_url(&a.target) {
+                crate::danger::count_rows(&a.target, &mut l);
+            }
+            json!(l)
+        }),
+        "gitHeadCommit" => Ok(match crate::git::head(&a.dir) {
+            Some((hash, dirty)) => json!({ "hash": hash, "dirty": dirty }),
+            None => json!(null),
+        }),
+        "schemaDocs" => crate::load_source(&a.target, &Settings::default())
+            .map_err(|e| e.to_string())
+            .map(|db| {
+                let d = crate::docs::docs(&db);
+                json!({ "markdown": crate::docs::markdown(&d, &a.name), "docs": d })
+            }),
+        "gitBehind" => Ok(json!(crate::git::behind(&a.dir, &a.from, &a.to))),
         "isProject" => Ok(json!(project::is_project(Path::new(&a.dir)))),
         _ => return None,
     })

@@ -1,9 +1,9 @@
 //! `tuskwright`: PostgreSQL schema-as-code from the command line.
 
 use clap::{Args, Parser, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use tuskwright::{Settings, danger, datamove, live, project};
+use tuskwright::{Settings, danger, datamove, envs, live, project};
 
 #[derive(Parser)]
 #[command(
@@ -83,6 +83,85 @@ enum Cmd {
         #[arg(long, value_delimiter = ',')]
         allow: Vec<String>,
     },
+    /// The project's environments: list them, deploy, promote, check for changes made by
+    /// hand, roll back. Records the same history and snapshots as the app.
+    ///
+    /// Passwords: TUSKWRIGHT_<ENV>_PASSWORD or PGPASSWORD; a whole URL: TUSKWRIGHT_<ENV>_URL
+    /// (<ENV> in capitals, other characters as _).
+    Env {
+        #[command(subcommand)]
+        cmd: EnvCmd,
+    },
+    /// Write schema docs as Markdown, with a Mermaid ER diagram: tables, columns, keys,
+    /// views, functions and their comments.
+    Docs {
+        /// A project folder, a database URL or a dump.
+        source: String,
+        /// The document's title (default: the source's name).
+        #[arg(long)]
+        title: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum EnvCmd {
+    /// Each environment's connection, last deployment and commit.
+    List { project: String },
+    /// Deploy the project to an environment.
+    Deploy {
+        project: String,
+        env: String,
+        #[command(flatten)]
+        run: RunOpts,
+        #[command(flatten)]
+        opts: ScriptOpts,
+    },
+    /// Deploy what environment FROM has to environment TO: the schema, and the rows with --data.
+    Promote {
+        project: String,
+        from: String,
+        to: String,
+        /// Also copy FROM's rows: schema, rows, then new indexes, keys and triggers.
+        #[arg(long)]
+        data: bool,
+        /// Only copy FROM's rows into TO's tables as they are; no schema change.
+        #[arg(long, conflicts_with = "data")]
+        data_only: bool,
+        /// Connections to each database copying at the same time.
+        #[arg(long, default_value_t = 4)]
+        workers: usize,
+        /// Empty the copied tables in TO first (TRUNCATE).
+        #[arg(long)]
+        truncate: bool,
+        #[command(flatten)]
+        run: RunOpts,
+        #[command(flatten)]
+        opts: ScriptOpts,
+    },
+    /// Compare an environment with the snapshot of its last deployment; exits 1 when it was
+    /// changed outside Tuskwright.
+    Drift { project: String, env: String },
+    /// Return an environment to its schema from before a deployment (default: its latest);
+    /// `--before now` undoes changes made by hand. Restores the schema, not rows.
+    Rollback {
+        project: String,
+        env: String,
+        /// The deployment (part of its file name, e.g. its time), or `now`.
+        #[arg(long)]
+        before: Option<String>,
+        #[command(flatten)]
+        run: RunOpts,
+    },
+}
+
+#[derive(Args)]
+struct RunOpts {
+    /// Print the script and what it would lose, without running it.
+    #[arg(long)]
+    dry_run: bool,
+    /// Dangerous statements to allow (DROP_TABLE, ALTER_COLUMN, DROP_COLUMN, RESTART_WITH, UPDATE).
+    #[arg(long, value_delimiter = ',')]
+    allow: Vec<String>,
 }
 
 #[derive(Args)]
@@ -240,6 +319,249 @@ impl ScriptOpts {
     }
 }
 
+/// What `env_deploy` deploys besides the schema, and how it is recorded.
+struct Deploy<'a> {
+    wanted: Option<&'a tuskwright::model::Db>,
+    data: Option<(String, datamove::DataOptions)>,
+    note: String,
+    /// `None`: the project's HEAD.
+    commit: Option<String>,
+}
+
+/// Deploys to environment `e`, refusing data loss that `run.allow` does not name, then
+/// records it like the app (ADR-025).
+fn env_deploy(
+    dir: &str,
+    e: &envs::Env,
+    mut s: Settings,
+    run: &RunOpts,
+    d: Deploy,
+) -> Result<ExitCode, String> {
+    let url = envs::connect_url(e)?;
+    s.defer_post_data = d.data.is_some() && d.wanted.is_some();
+    let target = live::load(&url, &s).map_err(|e| e.to_string())?;
+    let script = match d.wanted {
+        Some(w) => tuskwright::diff_dbs(&target, w, &s),
+        None => String::new(),
+    };
+    let plan = match &d.data {
+        Some((from, o)) => {
+            let p = datamove::plan(from, &url, d.wanted.unwrap_or(&target), o)?;
+            print_plan(&p);
+            Some(p)
+        }
+        None => None,
+    };
+    if script.trim().is_empty() && plan.is_none() {
+        eprintln!("{} is up to date", e.name);
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !script.trim().is_empty() {
+        println!("{script}");
+    }
+    let mut losses = danger::losses(&script)?;
+    danger::count_rows(&url, &mut losses);
+    for l in &losses {
+        let rows = match l.rows {
+            Some(n) if n > danger::COUNT_LIMIT => {
+                format!(": over {} rows hold data", danger::COUNT_LIMIT)
+            }
+            Some(n) => format!(": {n} row(s) hold data"),
+            None => String::new(),
+        };
+        eprintln!(
+            "loses data: {} {}{rows}",
+            l.danger.replacen('_', " ", 1),
+            l.object
+        );
+    }
+    let dangers = danger::check(&script, &allowed(&run.allow)?)?;
+    if !dangers.is_empty() {
+        let names: Vec<&str> = dangers.iter().map(|d| d.name()).collect();
+        return Err(format!(
+            "not deployed: the script has {} (allow with --allow)",
+            names.join(", ")
+        ));
+    }
+    if run.dry_run {
+        eprintln!("dry run: nothing changed");
+        return Ok(ExitCode::SUCCESS);
+    }
+    envs::ensure_baseline(dir, &e.name, &url)?;
+    let mut body = format!("{}{script}", d.note);
+    match (plan, d.data) {
+        (Some(p), Some((from, _))) => {
+            let tables = p.tables.len();
+            run_data(&from, &url, p, &script)?;
+            body.push_str(&format!(
+                "\n\n-- Data copied from {}: {tables} table(s)\n",
+                envs::mask(&from)
+            ));
+        }
+        _ => live::run_sql(&url, &script).map_err(|e| e.to_string())?,
+    }
+    let path = envs::record(dir, e, &url, &body, &script, d.commit)?;
+    eprintln!("deployed to {}; recorded {path}", e.name);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn env_cmd(cmd: EnvCmd) -> Result<ExitCode, String> {
+    match cmd {
+        EnvCmd::List { project: dir } => {
+            let head = tuskwright::git::head(&dir).map(|(h, _)| h);
+            for e in envs::load(&dir)? {
+                let url = if e.url.is_empty() {
+                    "(no connection)".to_owned()
+                } else {
+                    e.url.clone()
+                };
+                println!("{}  {url}", e.name);
+                match envs::deployments(&dir, &e.name)?.first() {
+                    Some(d) => {
+                        let commit = envs::commit_of(&dir, d);
+                        let behind = match (&commit, &head) {
+                            (Some(c), Some(h)) => match tuskwright::git::behind(&dir, c, h) {
+                                Some(0) => ", up to date".to_owned(),
+                                Some(n) => format!(", {n} commit(s) behind"),
+                                None => String::new(),
+                            },
+                            _ => String::new(),
+                        };
+                        let commit = commit.map(|c| format!(" (commit {c})")).unwrap_or_default();
+                        println!("  last deployed: {d}{commit}{behind}");
+                    }
+                    None => println!("  nothing deployed yet"),
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        EnvCmd::Deploy {
+            project: dir,
+            env,
+            run,
+            opts,
+        } => {
+            let e = envs::find(&envs::load(&dir)?, &env)?;
+            let s = opts.settings();
+            let wanted = tuskwright::load_source(&dir, &s).map_err(|e| e.to_string())?;
+            let d = Deploy {
+                wanted: Some(&wanted),
+                data: None,
+                note: String::new(),
+                commit: None,
+            };
+            env_deploy(&dir, &e, s, &run, d)
+        }
+        EnvCmd::Promote {
+            project: dir,
+            from,
+            to,
+            data,
+            data_only,
+            workers,
+            truncate,
+            run,
+            opts,
+        } => {
+            let all = envs::load(&dir)?;
+            let (f, t) = (envs::find(&all, &from)?, envs::find(&all, &to)?);
+            let s = opts.settings();
+            let from_url = envs::connect_url(&f)?;
+            let rows = (data || data_only).then(|| {
+                let o = datamove::DataOptions {
+                    workers,
+                    truncate,
+                    as_is: data_only,
+                    ..Default::default()
+                };
+                (from_url.clone(), o)
+            });
+            let wanted = if data_only {
+                None
+            } else {
+                Some(live::load(&from_url, &s).map_err(|e| e.to_string())?)
+            };
+            let d = Deploy {
+                wanted: wanted.as_ref(),
+                data: rows,
+                note: format!("-- Promoted from {}\n\n", f.name),
+                commit: Some(envs::current_commit(&dir, &f.name).unwrap_or_default()),
+            };
+            env_deploy(&dir, &t, s, &run, d)
+        }
+        EnvCmd::Drift { project: dir, env } => {
+            let e = envs::find(&envs::load(&dir)?, &env)?;
+            let Some(snap) = envs::snapshots(&dir, &e.name)?.into_iter().next() else {
+                return Err(format!(
+                    "{env} has no snapshot yet: deploy to it with Tuskwright first"
+                ));
+            };
+            let nodes = tuskwright::workspace::drift_nodes(&dir, &snap, &envs::connect_url(&e)?)?;
+            if nodes.is_empty() {
+                println!("{env} matches its last deployment");
+                return Ok(ExitCode::SUCCESS);
+            }
+            println!(
+                "{env} has {} change(s) made outside Tuskwright since its last deployment:",
+                nodes.len()
+            );
+            for n in nodes {
+                // The snapshot is A, the database B: "added" means added by hand.
+                let name = n
+                    .schema
+                    .map(|s| format!("{s}.{}", n.name))
+                    .unwrap_or(n.name);
+                println!("  {} {} {name}", n.change, n.kind);
+            }
+            eprintln!("undo them: tuskwright env rollback {dir} {env} --before now");
+            Ok(ExitCode::FAILURE)
+        }
+        EnvCmd::Rollback {
+            project: dir,
+            env,
+            before,
+            run,
+        } => {
+            let e = envs::find(&envs::load(&dir)?, &env)?;
+            let deps = envs::deployments(&dir, &e.name)?;
+            let (snap, before) = if before.as_deref() == Some("now") {
+                (envs::snapshots(&dir, &e.name)?.into_iter().next(), None)
+            } else {
+                let d = match &before {
+                    Some(b) => deps.iter().find(|d| d.contains(b.as_str())).cloned(),
+                    None => deps.first().cloned(),
+                }
+                .ok_or_else(|| format!("no such deployment of {env}"))?;
+                (envs::snapshot_before(&dir, &e.name, &d)?, Some(d))
+            };
+            let snap = snap.ok_or(
+                "no snapshot from before it: it was deployed before Tuskwright kept snapshots",
+            )?;
+            let file = Path::new(&dir).join(&snap);
+            let wanted = tuskwright::load_source(&file.to_string_lossy(), &Settings::default())
+                .map_err(|e| e.to_string())?;
+            // Back at a snapshot, the environment has the commit of the deployment that made it.
+            let name = |p: &str| p.rsplit('/').next().unwrap_or(p).to_owned();
+            let commit = deps
+                .iter()
+                .find(|d| !snap.ends_with(".baseline.sql") && name(d) == name(&snap))
+                .and_then(|d| envs::commit_of(&dir, d))
+                .unwrap_or_default();
+            let note = format!(
+                "-- Rolled back to {snap}{}\n\n",
+                before.map(|b| format!(" (before {b})")).unwrap_or_default()
+            );
+            let d = Deploy {
+                wanted: Some(&wanted),
+                data: None,
+                note,
+                commit: Some(commit),
+            };
+            env_deploy(&dir, &e, Settings::default(), &run, d)
+        }
+    }
+}
+
 fn allowed(names: &[String]) -> Result<Vec<danger::Danger>, String> {
     names
         .iter()
@@ -365,6 +687,19 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     return Ok(ExitCode::FAILURE);
                 }
             }
+        }
+        Cmd::Env { cmd } => return env_cmd(cmd),
+        Cmd::Docs { source, title } => {
+            let db = tuskwright::load_source(&source, &Settings::default())
+                .map_err(|e| e.to_string())?;
+            let title = title.unwrap_or_else(|| {
+                let name = Path::new(&source).file_name().and_then(|n| n.to_str());
+                format!("{} schema", name.unwrap_or("Database"))
+            });
+            print!(
+                "{}",
+                tuskwright::docs::markdown(&tuskwright::docs::docs(&db), &title)
+            );
         }
         Cmd::CheckDanger { script, allow } => {
             let sql = std::fs::read_to_string(&script)

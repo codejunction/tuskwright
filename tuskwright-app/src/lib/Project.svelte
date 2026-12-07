@@ -3,7 +3,7 @@
   // database and pull changes from it; the live target database (objects, queries); source
   // control; and the history of queries and deployments.
   import { onMount, untrack } from 'svelte';
-  import { api, project, db, git, type Build, type Commit, type DbObject } from './api';
+  import { api, project, db, git, envApi, type Build, type Commit, type DbObject } from './api';
   import { sqlEditor, sqlView, mergeView, type EditorEl } from './cm';
   import { load, store, baseName, mask, isUrl, queryHistory, clearQueryHistory, type QueryEntry } from './prefs';
   import ObjectTree from './ObjectTree.svelte';
@@ -14,8 +14,9 @@
   import Modal from './Modal.svelte';
   import Terminal from './Terminal.svelte';
   import PgToolsHint from './PgToolsHint.svelte';
-  import { jobs, migrating, stopJob, recordDeployment as record } from './job.svelte';
+  import { jobs, migrating, stopJob, recordDeployment as record, ofEnv, stampOf } from './job.svelte';
   import EnvEditor from './EnvEditor.svelte';
+  import SchemaDocs from './SchemaDocs.svelte';
   import { loadEnvs, saveEnvs, defaultEnvs, envProblem, type Env } from './envs';
 
   let { dir, onclose }: { dir: string; onclose: () => void } = $props();
@@ -23,22 +24,24 @@
   type Target = { name: string; url: string };
   type Tab =
     | { id: string; type: 'file'; path: string; title: string; text: string; saved: string }
-    | { id: string; type: 'changes'; mode: 'publish' | 'pull' | 'promote'; target: Target; from?: Target; title: string }
+    | { id: string; type: 'changes'; mode: 'publish' | 'pull' | 'promote' | 'rollback'; target: Target; from?: Target; title: string; snapshot?: string; before?: string; commit?: string }
     | { id: string; type: 'history'; path: string; title: string; text: string }
     | { id: string; type: 'query'; title: string; target: Target; sql: string; autorun: boolean }
     | { id: string; type: 'definition'; title: string; path: string; text: string; target: Target }
     | { id: string; type: 'diff'; title: string; path: string; head: string; work: string }
-    | { id: string; type: 'commit'; title: string; text: string };
+    | { id: string; type: 'commit'; title: string; text: string }
+    | { id: string; type: 'docs'; title: string };
 
   const name = $derived(baseName(dir));
 
   // ---------------------------------------------------------------- files
   let files = $state<import('./api').ProjectFile[]>([]);
   let deployments = $state<string[]>([]);
+  let snapshots = $state<string[]>([]);
 
   async function refresh() {
     try {
-      [files, deployments] = await Promise.all([project.files(dir), project.deployments(dir)]);
+      [files, deployments, snapshots] = await Promise.all([project.files(dir), project.deployments(dir), envApi.snapshots(dir)]);
     } catch (e) {
       fail(e);
     }
@@ -85,6 +88,14 @@
     tabs = tabs.filter((t) => t.id !== id);
     const title = from ? `${from.name} → ${target.name}` : mode === 'publish' ? `Publish → ${target.name}` : `Pull ← ${target.name}`;
     tabs.push({ id, type: 'changes', mode, target, from, title });
+    active = id;
+  }
+
+  async function openDocs() {
+    await saveAll();
+    const id = 'docs:' + Date.now();
+    tabs = tabs.filter((t) => t.type !== 'docs');
+    tabs.push({ id, type: 'docs', title: 'Schema docs' });
     active = id;
   }
 
@@ -218,17 +229,71 @@
     openChanges('pull', t);
   }
 
-  async function recordDeployment(t: Target, sql: string) {
+  async function recordDeployment(t: Target, sql: string, commit?: string) {
     try {
-      await record(dir, name, t, sql);
+      await record(dir, name, t, sql, commit);
       await deploymentsChanged();
     } catch (e) {
       fail(e);
     }
   }
   async function deploymentsChanged() {
-    deployments = await project.deployments(dir);
+    [deployments, snapshots] = await Promise.all([project.deployments(dir), envApi.snapshots(dir)]);
+    for (const t of Object.values(tracks)) delete t.drift;
     gitStamp++;
+  }
+
+  // ---------------------------------------------------------------- environment tracking (ADR-023)
+  type Track = { commit?: string; behind?: number | null; drift?: number | 'checking' | 'failed' };
+  let tracks = $state<Record<string, Track>>({});
+  /** The commit each environment last got, and how far the project has moved on since. */
+  $effect(() => {
+    const list = deployments;
+    void gitStamp;
+    for (const e of untrack(() => envs)) {
+      const last = list.find((d) => deployedTo(d) === e.name);
+      if (!last) continue;
+      project
+        .read(dir, last)
+        .then(async (text) => {
+          const commit = text.match(/^-- Commit: (\S+)/m)?.[1];
+          const behind = commit ? await envApi.behind(dir, commit, 'HEAD').catch(() => null) : null;
+          tracks[e.name] = { ...tracks[e.name], commit, behind };
+        })
+        .catch(() => {});
+    }
+  });
+  /** Compares an environment with the snapshot of its last deployment: changes made by hand. */
+  async function checkDrift(e: Target) {
+    const snap = ofEnv(snapshots, e.name)[0];
+    if (!snap) return;
+    tracks[e.name] = { ...tracks[e.name], drift: 'checking' };
+    try {
+      tracks[e.name].drift = await envApi.drift(dir, snap, e.url);
+    } catch (err) {
+      tracks[e.name].drift = 'failed';
+      fail(err);
+    }
+  }
+
+  let rollingBack = $state<Target | null>(null);
+  /** The snapshot taken before deployment `d`: the newest one of its environment older than it. */
+  const snapshotBefore = (env: string, d: string) =>
+    ofEnv(snapshots, env).find((s) => stampOf(s) < stampOf(d) || (stampOf(s) === stampOf(d) && s.endsWith('.baseline.sql')));
+  /** The commit an environment has once it is back at snapshot `snap`: its deployment's. */
+  async function commitAt(snap: string) {
+    const d = !snap.endsWith('.baseline.sql') && deployments.find((x) => stampOf(x) === stampOf(snap));
+    return d ? ((await project.read(dir, d)).match(/^-- Commit: (\S+)/m)?.[1] ?? '') : '';
+  }
+  /** Opens the script that returns `e` to snapshot `snap` (its state before deployment `before`). */
+  async function rollback(e: Target, snap: string, before: string) {
+    rollingBack = null;
+    await saveAll();
+    const id = `c:rollback:${e.url}`;
+    tabs = tabs.filter((t) => t.id !== id);
+    const commit = await commitAt(snap).catch(() => '');
+    tabs.push({ id, type: 'changes', mode: 'rollback', target: e, snapshot: snap, before, commit, title: `Roll back ${e.name}` });
+    active = id;
   }
   // A background data migration recorded its deployment.
   let recorded = jobs.recorded;
@@ -479,6 +544,7 @@
     <button class="btn" onclick={runBuild} disabled={building} title="Check every file (Ctrl+Shift+B)">
       {#if building}<span class="spinner"></span>{/if} Build
     </button>
+    <button class="btn" onclick={openDocs} title="Schema docs and an ER diagram of the project">Docs</button>
     <div class="target">
       <svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2" /><path d="M2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9" /></svg>
       {#if targets.length}
@@ -561,6 +627,7 @@
           {#each envs as e, i (i)}
             {@const mine = deployments.filter((d) => deployedTo(d) === e.name)}
             {@const next = envs[i + 1]}
+            {@const tr = tracks[e.name]}
             <div class="env" class:on={target?.name === e.name}>
               <button class="env-name" disabled={!isUrl(e.url)} onclick={() => selectTarget(e.name)} title="Make it the current environment">
                 {e.name}{#if target?.name === e.name}<span class="cur">current</span>{/if}
@@ -577,9 +644,27 @@
               {:else}
                 <span class="env-last none">Nothing deployed yet</span>
               {/if}
+              {#if tr?.commit}
+                <span class="env-track">
+                  Commit <code>{tr.commit}</code>{#if tr.behind}<em class="behind"> · {tr.behind} commit{tr.behind === 1 ? '' : 's'} behind the project</em>{:else if tr.behind === 0}<em> · up to date</em>{/if}
+                </span>
+              {/if}
+              {#if ofEnv(snapshots, e.name).length && isUrl(e.url)}
+                <span class="env-track">
+                  {#if tr?.drift === 'checking'}Checking for changes made by hand…
+                  {:else if tr?.drift === 0}<em class="ok">✓ Matches its last deployment</em>
+                  {:else if typeof tr?.drift === 'number'}
+                    <em class="drift">{tr.drift} change{tr.drift === 1 ? '' : 's'} made outside Tuskwright</em>
+                    <button class="link-plain" onclick={() => rollback(e, ofEnv(snapshots, e.name)[0], '')} title="Return {e.name} to its last deployment">Undo</button>
+                    <button class="link-plain" onclick={() => pull2(e)} title="Keep them: bring them into the project">Pull</button>
+                  {/if}
+                  {#if tr?.drift !== 'checking'}<button class="link-plain" onclick={() => checkDrift(e)}>{tr?.drift === undefined ? 'Check for changes made by hand' : 'Check again'}</button>{/if}
+                </span>
+              {/if}
               <div class="env-actions">
                 <button class="btn tiny" disabled={!isUrl(e.url)} onclick={() => publish2(e)} title="Deploy the project to {e.name}">Publish project</button>
                 <button class="btn ghost tiny" disabled={!isUrl(e.url)} onclick={() => pull2(e)} title="Bring changes made in {e.name} into the project">Pull</button>
+                {#if mine.length}<button class="btn ghost tiny" disabled={!isUrl(e.url)} onclick={() => (rollingBack = e)} title="Return {e.name} to its schema before a deployment">Roll back…</button>{/if}
               </div>
             </div>
             {#if next}
@@ -698,6 +783,8 @@
           <div class="editor">{#key t.id}<div class="fill" use:mergeView={{ a: t.head, b: t.work }}></div>{/key}</div>
         {:else if current.type === 'commit'}
           <div class="editor"><div class="fill" use:sqlView={current.text}></div></div>
+        {:else if current.type === 'docs'}
+          {#key current.id}<SchemaDocs {dir} title="{name} schema" onsaved={refresh} />{/key}
         {:else}
           {@const t = current}
           {#key t.id}
@@ -722,8 +809,18 @@
                 bLabel="{from.name} · database"
                 sources={[from, ...targets.filter((x) => x.url !== t.target.url && x.url !== from.url)]}
                 promoteFrom={from}
-                job={{ dir, project: name, targetName: t.target.name, from: from.name }}
-                ondeployed={(sql) => recordDeployment(t.target, `-- Promoted from ${from.name}\n\n${sql}`)}
+                job={{ dir, project: name, targetName: t.target.name, from: from.name, commit: tracks[from.name]?.commit ?? '' }}
+                ondeployed={(sql) => recordDeployment(t.target, `-- Promoted from ${from.name}\n\n${sql}`, tracks[from.name]?.commit ?? '')}
+              />
+            {:else if t.mode === 'rollback' && t.snapshot}
+              <Changes
+                a={t.target.url}
+                b="{dir}/{t.snapshot}"
+                heading="Roll back {t.target.name} to {historyTitle(t.snapshot).split(' → ')[0]}"
+                aLabel="{t.target.name} · database"
+                bLabel="before {t.before ? historyTitle(t.before).split(' → ')[0] : 'the changes'} · snapshot"
+                job={{ dir, project: name, targetName: t.target.name }}
+                ondeployed={(sql) => recordDeployment(t.target, `-- Rolled back to ${t.snapshot}${t.before ? ` (before ${t.before})` : ''}\n\n${sql}`, t.commit ?? '')}
               />
             {:else}
               <Changes
@@ -816,6 +913,28 @@
       <button class="btn" onclick={() => (managing = false)}>Cancel</button>
       <button class="btn primary" disabled={!!draftError} onclick={saveEnvironments}>Save</button>
     {/snippet}
+  </Modal>
+{/if}
+
+{#if rollingBack}
+  {@const e = rollingBack}
+  <Modal title="Roll back {e.name}" wide onclose={() => (rollingBack = null)}>
+    <p>Pick a deployment: {e.name} gets back the schema it had just before it. You see the script and confirm it before it runs. Rows a deployment removed do not come back.</p>
+    <ul class="rollbacks">
+      {#each deployments.filter((d) => deployedTo(d) === e.name) as d (d)}
+        {@const snap = snapshotBefore(e.name, d)}
+        <li>
+          <button class="link-plain" onclick={() => openHistory(d)} title="See what it deployed">{historyTitle(d).split(' → ')[0]}</button>
+          <div class="grow"></div>
+          {#if snap}
+            <button class="btn tiny" onclick={() => rollback(e, snap, d)}>Roll back to before it</button>
+          {:else}
+            <span class="muted small" title="Deployed before Tuskwright kept snapshots">No snapshot from before it</span>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+    {#snippet foot()}<button class="btn" onclick={() => (rollingBack = null)}>Cancel</button>{/snippet}
   </Modal>
 {/if}
 
@@ -990,7 +1109,14 @@
   .env-set { justify-self: start; padding: 0; }
   .env-last { justify-self: start; text-align: left; color: var(--muted); }
   .env-last.none { font-size: 11.5px; color: var(--faint); }
-  .env-actions { display: flex; gap: 4px; margin-top: 4px; }
+  .env-actions { display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
+  .env-track { font-size: 11.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
+  .env-track em { font-style: normal; }
+  .env-track .behind, .env-track .drift { color: var(--warn, #b45309); font-weight: 600; }
+  .env-track .ok { color: var(--accent-strong); }
+  .env-track .link-plain { text-decoration: underline; font-size: 11.5px; }
+  .rollbacks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .rollbacks li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; }
   .promote { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 2px 0; padding: 5px; border: 1px dashed var(--border-strong); border-radius: 8px; background: none; color: var(--accent); font-size: 12px; font-weight: 600; }
   .promote:hover:not(:disabled) { background: var(--accent-soft); }
   .promote:disabled { color: var(--faint); }

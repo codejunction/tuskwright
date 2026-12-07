@@ -107,6 +107,78 @@ Decision: The project workspace gets an activity bar: Project (files), Database,
 - New-object templates are placed by loading them and asking the project's folder rules (`structure.properties` included); child objects are appended to the table's file.
 Consequences: everything goes through `workspace::call`, so both shells get it with no shell changes. No DB-side migration table: it would show up as a difference on every compare.
 
+## ADR-025: Environments on the command line
+
+**Context.** The user asked for the CLI support proposed earlier: deploy and promote by
+environment name, with passwords from the CI's secrets.
+
+**Decision.** `tuskwright env list|deploy|promote|drift|rollback <project> …` reads
+`.tuskwright/environments.json` and writes the same deployment records (with `-- Commit:` and
+`-- Lost:` lines), baseline and snapshots as the app (`envs.rs`), so CI and the UI share one
+history. A password comes from `TUSKWRIGHT_<ENV>_PASSWORD` or `PGPASSWORD`, a whole URL from
+`TUSKWRIGHT_<ENV>_URL`. Data loss is refused unless `--allow` names it, as in `deploy`, and
+each loss is printed with the rows that hold data there. `drift` exits 1 when the environment
+changed outside Tuskwright; `rollback --before now` undoes that. `drift` now lists an object
+only when its own SQL differs, so a table with a column added by hand is listed along with a
+new index on it.
+
+**Consequences.** CI that deploys should commit `.tuskwright/` back (the README's GitHub Actions
+example does), or the next run has no snapshot to roll back to or check drift against. No
+packaged GitHub Action: the install script and one command cover it.
+
+## ADR-024: Query plans and schema docs
+
+**Context.** The user asked for an EXPLAIN view in the query editor (plan tree, slowest steps)
+and for schema docs with an ER diagram generated from the project.
+
+**Decision.**
+- **Explain** runs `EXPLAIN (FORMAT JSON)` through the existing query path; **Explain analyze**
+  runs `BEGIN; EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) …; ROLLBACK;`, so data changes are undone.
+  The app draws the plan itself: a step's own share is its total (time × loops, or cost) minus its
+  children's; the three largest are listed first, and row estimates 10× off are flagged. No
+  server code: the plan is the result of a query.
+- **Docs.** `docs.rs` reads the model of any source (project, database, dump) into tables,
+  columns (type, null, default, comment, PK, referenced table), foreign keys, other keys and
+  indexes, views and functions. `markdown` writes it with a Mermaid `erDiagram`, so the file reads
+  well on GitHub and GitLab; `tuskwright docs <source>` prints it, and the app's **Docs** tab
+  draws the diagram as SVG (a table sits one column right of the tables it references) and can
+  write `SCHEMA.md` into the project.
+
+**Consequences.** No diagram library. The layout is simple: large schemas give tall columns,
+and the diagram scrolls. Parallel plans sum worker time, so a step can show more time than the
+whole query took.
+
+## ADR-023: Tracking environments: commits, schema snapshots, drift and rollback
+
+**Context.** Environments (ADR-022) showed only when each was last deployed. The user asked for
+each environment to be tracked properly, for a rollback per environment, and for clear warnings
+when a migration destroys data ("For destructive migrations like delete columns notify
+accordingly").
+
+**Decision.**
+- **Commit.** Each deployment record gets `-- Commit: <hash>`: the project's HEAD for Publish
+  (marked "with changes not committed" when project files outside `.tuskwright/` differ), the
+  source environment's commit for Promote, and the snapshot's commit for a rollback. The
+  Environments view shows it and how many commits the project is ahead (`git rev-list --count`).
+- **Snapshots.** After every deployment the environment's schema (`pg_dump --schema-only`) is kept
+  in `.tuskwright/snapshots/<stamp>_<env>.sql`, the same stamp as its deployment record. Before an
+  environment's first deployment a `<stamp>_<env>.baseline.sql` keeps where it started. They sit
+  in the project, so they travel with git like the deployment history.
+- **Drift.** "Check for changes made by hand" compares the newest snapshot with the live database
+  and counts the differences. Undo returns the database to the snapshot; Pull keeps the changes.
+- **Rollback.** Rolling back deployment D opens a normal compare: A is the environment, B is the
+  snapshot from just before D (the previous deployment's, or the baseline). The script, its
+  warnings and the confirmation are the same as for Publish, and the rollback is recorded as a
+  deployment. It restores the schema, not rows: data that D or the rollback drops is gone.
+- **Data loss.** `danger::losses` names the object behind every data-losing statement, and
+  `danger::count_rows` counts the rows that hold data there in the target (non-null values for a
+  column), capped at 1,000,001 rows and 3 seconds per count. The script tab, the confirmation and
+  the deployment record list them; the confirmation box names the row total.
+
+**Consequences.** No table in the target database: tracking stays in the project. Rollback cannot
+go further back than the first deployment Tuskwright snapshotted. Drift is checked on request,
+because it runs `pg_dump`.
+
 ## ADR-022: Environments in the project, and promotion between them
 
 **Context.** A project had loose "targets" kept in the browser only: nothing said which database

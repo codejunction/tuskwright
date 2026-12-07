@@ -7,6 +7,7 @@
   import { pushQuery, mask } from './prefs';
   import { fail } from './toast.svelte';
   import ResultGrid from './ResultGrid.svelte';
+  import ExplainView from './ExplainView.svelte';
 
   let {
     url,
@@ -23,8 +24,23 @@
   let setIdx = $state(0);
   let editorEl = $state<HTMLElement & { runText?: () => string }>();
 
-  async function execute(text: string) {
+  /** The plan of the last Explain, when the last run was one. */
+  let plan = $state<{ result: any } | null>(null);
+
+  /** Shows the plan of the selection (or everything); with `analyze` it runs, in a transaction
+   * that is rolled back, so an UPDATE or DELETE changes nothing. */
+  async function explain(analyze: boolean) {
+    const text = (editorEl?.runText?.() ?? sql).trim().replace(/;\s*$/, '');
+    if (!text || running) return;
+    const q = analyze ? `BEGIN; EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${text}; ROLLBACK;` : `EXPLAIN (FORMAT JSON) ${text}`;
+    await execute(q, false);
+    const s = run?.sets.find((x) => x.columns[0] === 'QUERY PLAN');
+    plan = s?.rows[0]?.[0] ? { result: JSON.parse(s.rows[0][0]) } : null;
+  }
+
+  async function execute(text: string, history = true) {
     if (!text.trim() || running) return;
+    plan = null;
     running = true;
     stopping = false;
     ran = text;
@@ -33,7 +49,7 @@
       run = await db.query(url, text, runId);
       setIdx = Math.max(0, run.sets.findLastIndex((s) => s.columns.length) );
       const rows = run.sets.reduce((n, s) => n + s.count, 0);
-      pushQuery({ sql: text.trim(), target, at: new Date().toISOString(), ok: !run.error, millis: run.millis, rows });
+      if (history) pushQuery({ sql: text.trim(), target, at: new Date().toISOString(), ok: !run.error, millis: run.millis, rows });
     } catch (e) {
       fail(e);
     } finally {
@@ -80,6 +96,10 @@
     {:else}
       <button class="btn primary" onclick={() => execute(editorEl?.runText?.() ?? sql)} title="Run the selection, or everything (Ctrl+Enter, F5)">▶ Run</button>
     {/if}
+    {#if !running}
+      <button class="btn" onclick={() => explain(false)} title="Show the query plan without running the query">Explain</button>
+      <button class="btn" onclick={() => explain(true)} title="Run the query and show its plan with real times; changes are rolled back">Explain analyze</button>
+    {/if}
     <span class="on">on <strong>{target}</strong> <span class="muted">{mask(url)}</span></span>
     <div class="grow"></div>
     {#if run}
@@ -92,6 +112,8 @@
   <div class="results">
     {#if !run}
       <p class="hint">Write SQL and press <kbd class="kbd">Ctrl+Enter</kbd>. With text selected, only the selection runs.</p>
+    {:else if plan && !run.error}
+      <ExplainView result={plan.result} />
     {:else}
       {#if run.sets.length > 1}
         <div class="sets" role="tablist">

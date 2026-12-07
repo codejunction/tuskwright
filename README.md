@@ -58,7 +58,7 @@ the scripts offer to download the PostgreSQL client tools for Tuskwright (see
 
 | Variable | Effect |
 |---|---|
-| `TUSKWRIGHT_VERSION` | Install a given release, e.g. `v0.1.3` (default: latest) |
+| `TUSKWRIGHT_VERSION` | Install a given release, e.g. `v0.1.4` (default: latest) |
 | `TUSKWRIGHT_INSTALL` | Install into another folder (default: where it is already installed) |
 | `TUSKWRIGHT_PG_TOOLS` | `1` downloads the PostgreSQL client tools when `pg_dump` is missing, `0` skips them (default: ask) |
 | `TUSKWRIGHT_FORCE` | `1` reinstalls when that version is already installed |
@@ -123,8 +123,14 @@ staging and prod, each with its own database. From there:
   - also pg_trgm, citext, hstore, ltree, uuid-ossp and pgcrypto.
 - A CodeMirror 6 editor with PostgreSQL syntax highlighting, undo, redo and revert to the saved
   file. Build lists each problem with its file, one click away.
+- **Docs** writes schema documentation from the project (see the picture below): an ER diagram of the tables and their
+  foreign keys, then every table, column, key, index, view and function with its comment. Save it
+  as `SCHEMA.md` in the project, or anywhere; the Markdown includes the diagram as Mermaid, which
+  GitHub and GitLab draw.
 - A terminal in the project folder (`` Ctrl+` ``): PowerShell on Windows (PowerShell 7 when
   installed), your `$SHELL` elsewhere, or `TUSKWRIGHT_SHELL`.
+
+<img alt="Schema docs: an ER diagram of the tables and their foreign keys, then each table's columns" src="docs/screenshots/docs.png" width="100%">
 
 ### Compare and publish
 
@@ -136,7 +142,8 @@ staging and prod, each with its own database. From there:
   - transaction wrapping, `IF EXISTS` / `IF NOT EXISTS` and drop-before-create;
   - `CREATE INDEX CONCURRENTLY`, `NOT VALID` constraints and skipping function body checks;
   - ignoring column order, owners and privileges.
-- **Safe by default.** Statements that can lose data need explicit confirmation, for example
+- **Safe by default.** Statements that can lose data are listed with the table or column they hit and
+  how many rows hold data there, and need explicit confirmation, for example
   `DROP TABLE`, `DROP COLUMN`, column type changes, `ALTER SEQUENCE … RESTART` and `UPDATE`.
 - Every deployed script is kept in the project under `.tuskwright/deployments/`. That is the
   migration history of each environment.
@@ -160,6 +167,17 @@ You name them when you create the project, and you can change them later with **
   - **Data:** develop's rows copied into staging's tables as they are now;
   - **Schema and data:** the script, the rows, then the new indexes, keys and triggers.
 - Every promotion is recorded in staging's history, with where it came from.
+<img alt="Environments with each one's commit and drift check, and the rollback choices for staging" src="docs/screenshots/rollback.png" width="100%">
+
+- **What each environment has.** Every deployment records the git commit it came from, so each
+  environment shows its commit and how many commits the project has moved on since.
+- **Changes made by hand.** After each deployment Tuskwright keeps a snapshot of the
+  environment's schema in `.tuskwright/snapshots`. **Check for changes made by hand** compares
+  the database with it: **Undo** puts the database back, **Pull** brings the changes into the
+  project.
+- **Roll back.** **Roll back…** lists an environment's deployments: pick one, and the environment
+  gets back the schema it had just before it. You see the script and confirm it like any deploy,
+  and the rollback is recorded too. It restores the schema, not the rows a deployment removed.
 
 ### Data migration
 
@@ -204,6 +222,12 @@ as their leaf tables and skips tables that belong to extensions.
 - Sort any column, drag a header's edge to resize it, click a cell to copy its value, and export
   results to CSV.
 - Every query you run is kept in **History** on this computer, so you can run it again.
+<img alt="Explain analyze: the plan as a tree with each step's share of the time, slowest steps first" src="docs/screenshots/explain.png" width="100%">
+
+- **Explain** shows the query plan as a tree; **Explain analyze** runs the query (inside a
+  transaction that is rolled back, so an `UPDATE` or `DELETE` changes nothing) and shows real
+  times. The slowest steps are listed first, each step shows its own share of the time, and row
+  estimates off by 10× or more are flagged.
 
 ### Source control
 
@@ -245,6 +269,7 @@ tuskwright deploy ./my-project --db postgres://user@new/db                   --d
 tuskwright deploy ./my-project --db postgres://user@new/db                   --data-from postgres://user@old/db --script migrate.sh # the same, as a bash script
 tuskwright apply  --db postgres://user@host/db migrate.sql              # run a script
 tuskwright check-danger migrate.sql                                     # list data-losing statements
+tuskwright docs   ./my-project > SCHEMA.md                              # schema docs with an ER diagram
 tuskwright serve  [--host 127.0.0.1] [--port 7070]                      # the UI in a browser
 tuskwright pg-tools [--install]                     # which pg_dump is used; download the client tools
 ```
@@ -256,6 +281,46 @@ With `--data-from`, `deploy` copies the rows too (see [Data migration](#data-mig
 `deploy` refuses scripts with data-losing statements unless you pass `--allow`, and
 `check-danger` exits with status 1 when it finds any, which makes it easy to use as a CI gate.
 Run `tuskwright <command> --help` for every option.
+
+### Environments from the command line
+
+`tuskwright env` works with a project's environments the way the app does, and writes the same
+deployment history and schema snapshots, so the app shows what CI did and the other way round.
+
+```sh
+tuskwright env list     ./my-project                       # each environment's last deployment and commit
+tuskwright env deploy   ./my-project staging --dry-run     # the script and what it would lose
+tuskwright env deploy   ./my-project staging               # deploy the project, record it, snapshot
+tuskwright env promote  ./my-project develop staging       # staging gets develop's schema
+tuskwright env promote  ./my-project develop staging --data --truncate   # ... and its rows
+tuskwright env promote  ./my-project develop staging --data-only         # only the rows
+tuskwright env drift    ./my-project prod                  # changes made by hand? exits 1 if any
+tuskwright env rollback ./my-project prod                  # back to before the latest deployment
+tuskwright env rollback ./my-project prod --before now     # undo changes made by hand
+```
+
+The project keeps connections without passwords. Give them with `TUSKWRIGHT_<ENV>_PASSWORD`
+(or `PGPASSWORD`), or a whole URL with `TUSKWRIGHT_<ENV>_URL`; `<ENV>` is the name in capitals
+with other characters as `_`, for example `TUSKWRIGHT_STAGING_PASSWORD`. Like `deploy`, these
+refuse to lose data unless you pass `--allow`, and they list each table or column with the rows
+that hold data there.
+
+In GitHub Actions, deploy to staging on every push to `main`:
+
+```yaml
+on: { push: { branches: [main] } }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: curl -fsSL https://raw.githubusercontent.com/codejunction/tuskwright/main/install.sh | sh
+      - run: ~/.local/bin/tuskwright env deploy . staging
+        env: { TUSKWRIGHT_STAGING_PASSWORD: "${{ secrets.STAGING_DB_PASSWORD }}" }
+      - run: |   # keep the deployment record and snapshot in the repository
+          git config user.name ci && git config user.email ci@users.noreply.github.com
+          git add .tuskwright && git commit -m "Deployed to staging" && git push
+```
 
 ## Compatibility
 

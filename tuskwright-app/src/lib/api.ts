@@ -114,6 +114,18 @@ export const project = {
   deployments: (dir: string) => ws<string[]>('deployments', { dir })
 };
 
+/** A statement that loses data, and how many rows hold data there (`null`: not counted). */
+export type Loss = { danger: string; object: string; rows: number | null };
+/** Environment tracking (ADR-023): schema snapshots, drift, rollback, commits. */
+export const envApi = {
+  snapshots: (dir: string) => ws<string[]>('snapshots', { dir }),
+  snapshot: (dir: string, name: string, url: string) => ws<{ path: string }>('snapshot', { dir, name, target: url }).then((r) => r.path),
+  drift: (dir: string, path: string, url: string) => ws<{ differences: number }>('drift', { dir, path, target: url }).then((r) => r.differences),
+  losses: (sql: string, url = '') => ws<Loss[]>('losses', { text: sql, target: url }),
+  head: (dir: string) => ws<{ hash: string; dirty: boolean } | null>('gitHeadCommit', { dir }),
+  behind: (dir: string, from: string, to: string) => ws<number | null>('gitBehind', { dir, from, to })
+};
+
 /** A live database object, as the project file it would be. */
 export type DbObject = ProjectFile & { sql: string };
 export type ResultSet = { columns: string[]; rows: (string | null)[][]; count: number; truncated: boolean };
@@ -226,3 +238,16 @@ export async function saveText(name: string, text: string): Promise<boolean> {
   URL.revokeObjectURL(url);
   return true;
 }
+
+export type ColumnDoc = { name: string; type: string; nullable: boolean; default: string | null; comment: string | null; pk: boolean; references: string | null };
+export type TableDoc = { name: string; comment: string | null; columns: ColumnDoc[]; foreign_keys: { name: string; columns: string[]; table: string; refs: string[] }[]; other: string[] };
+export type SchemaDoc = {
+  name: string;
+  comment: string | null;
+  tables: TableDoc[];
+  views: { name: string; comment: string | null; materialized: boolean; columns: string[] }[];
+  functions: { name: string; kind: string; comment: string | null }[];
+};
+/** Schema docs of a project, database or dump (ADR-024), with the same as Markdown. */
+export const schemaDocs = (source: string, title: string) =>
+  ws<{ docs: { schemas: SchemaDoc[] }; markdown: string }>('schemaDocs', { target: source, name: title });

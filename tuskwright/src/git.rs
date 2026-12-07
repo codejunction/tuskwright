@@ -128,6 +128,30 @@ pub fn head_text(dir: &str, path: &str) -> Result<String, String> {
     Ok(git(dir, &["show", &format!("HEAD:{pre}{path}")]).unwrap_or_default())
 }
 
+/// HEAD's short hash and whether the project folder has changes not committed; `None` outside
+/// a repository or before the first commit.
+pub fn head(dir: &str) -> Option<(String, bool)> {
+    let hash = git(dir, &["rev-parse", "--short", "HEAD"]).ok()?;
+    // Deployments and snapshots Tuskwright writes itself do not count.
+    let dirty = !git(
+        dir,
+        &["status", "--porcelain", "--", ".", ":(exclude).tuskwright"],
+    )
+    .ok()?
+    .trim()
+    .is_empty();
+    Some((hash.trim().to_owned(), dirty))
+}
+
+/// Commits in `to` that `from` does not have; `None` when either is unknown.
+pub fn behind(dir: &str, from: &str, to: &str) -> Option<u64> {
+    git(dir, &["rev-list", "--count", &format!("{from}..{to}")])
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// Commits every change in the project folder.
 pub fn commit(dir: &str, message: &str) -> Result<String, String> {
     if message.trim().is_empty() {

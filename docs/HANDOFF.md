@@ -1,6 +1,6 @@
 # Handoff — 2026-12-03
 
-Read [MAP.md](MAP.md) first, then [DECISIONS.md](DECISIONS.md) (ADR-001…022). Load the `rust-anything` skill.
+Read [MAP.md](MAP.md) first, then [DECISIONS.md](DECISIONS.md) (ADR-001…025). Load the `rust-anything` skill.
 
 - **State:** wave 1 (engine) is done. In `tuskwright`, `cargo test` runs two acceptance suites with ratchets: `it/diff/pg` **312/312** (`tests/fixtures.rs`, `tests/passing.txt`) and `it/depcies/pg` **84/84** (`tests/depcies.rs`, `tests/depcies_passing.txt`). Builds on Windows with `LIBCLANG_PATH=C:\Program Files\LLVM\bin`. fmt and clippy `-D warnings` are clean.
 - **Layout:** `model.rs` (arena of statements, `St` handle, lookups), `kinds/` (per-type SQL and equality: table, column, constraint, sequence, index, function, view, types and domains, misc), `diff.rs` (DiffTree, TreeFlattener, CompareTree), `graph.rs` (DepcyGraph with JGraphT's DFS order), `resolver.rs` (DepcyResolver), `convert.rs` (ActionsToScriptConverter, PgScriptBuilder), `loader/` (pg_query tokens → statements, ADR-014; analysis, ADR-015), `java.rs` (HashMap order, String.hashCode).
