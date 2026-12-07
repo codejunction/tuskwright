@@ -393,6 +393,9 @@ struct DataRun {
     target: String,
     plan: crate::datamove::Plan,
     sql: String,
+    /// The caller's notes, given back by `dataCurrent`.
+    #[serde(default)]
+    meta: serde_json::Value,
 }
 
 /// The workspace calls the desktop and web shells share; `None` for an unknown command.
@@ -441,10 +444,11 @@ pub fn call(cmd: &str, a: Args) -> Option<Result<serde_json::Value, String>> {
             .map(|d| json!({ "text": crate::datamove::shell_script(&d.plan, &d.sql) })),
         "dataRun" => serde_json::from_value::<DataRun>(a.data)
             .map_err(|e| e.to_string())
-            .and_then(|d| crate::datamove::start(&d.source, &d.target, d.plan, &d.sql))
+            .and_then(|d| crate::datamove::start(&d.source, &d.target, d.plan, &d.sql, d.meta))
             .map(|id| json!({ "id": id })),
         "dataProgress" => crate::datamove::progress(&a.id).and_then(|p| v(to_value(p))),
         "dataStop" => crate::datamove::stop(&a.id).map(|_| json!({})),
+        "dataCurrent" => Ok(json!({ "run": crate::datamove::current() })),
         "buildProject" => build(&a.dir).and_then(|b| v(to_value(b))),
         "recordDeployment" => {
             record_deployment(&a.dir, &a.stamp, &a.target, &a.text).map(|p| json!({ "path": p }))

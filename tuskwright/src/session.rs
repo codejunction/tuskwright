@@ -181,7 +181,9 @@ impl Session {
     }
 
     /// The database to deploy to: A, when A is one.
+    /// Refuses while a data migration runs (ADR-021).
     pub fn deploy_target(&self) -> Result<String, String> {
+        crate::datamove::ensure_idle()?;
         if crate::live::is_url(&self.a.0) {
             Ok(self.a.0.clone())
         } else {

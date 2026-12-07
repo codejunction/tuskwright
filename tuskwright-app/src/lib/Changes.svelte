@@ -10,6 +10,8 @@
   import PgToolsHint from './PgToolsHint.svelte';
   import Modal from './Modal.svelte';
   import DataPane from './DataPane.svelte';
+  import { untrack } from 'svelte';
+  import { jobs, migrating, type JobMeta } from './job.svelte';
 
   let {
     a,
@@ -19,7 +21,8 @@
     bLabel = 'B · desired',
     ondeployed,
     onapplied,
-    sources = []
+    sources = [],
+    job
   }: {
     a: string;
     b: string;
@@ -30,6 +33,8 @@
     onapplied?: () => Promise<void> | void;
     /** Databases the Data tab can copy rows from (when A is a database). */
     sources?: { name: string; url: string }[];
+    /** Where a data migration records its deployment (the Data tab). */
+    job?: Omit<JobMeta, 'sql'>;
   } = $props();
 
   let options = $state<Options>({ ...defaultOptions, ...load('tw.options', {}) });
@@ -41,9 +46,11 @@
   const checked = new SvelteSet<number>();
   const collapsed = new SvelteSet<number>();
   let selected = $state<number | null>(null);
-  let tab = $state<'object' | 'script' | 'data'>('script');
+  /** The background migration into this target: the tab opens on it. */
+  const attached = untrack(() => (jobs.job?.target === a ? jobs.job : null));
+  let tab = $state<'object' | 'script' | 'data'>(attached ? 'data' : 'script');
   /** Rows come from here when set (the Data tab); the script then holds back post-data. */
-  let dataSource = $state('');
+  let dataSource = $state(attached?.source ?? '');
 
   async function compare(keepTab = false) {
     comparing = true;
@@ -55,7 +62,7 @@
       collapsed.clear();
       for (const n of r.nodes) checked.add(n.id);
       selected = null;
-      if (!keepTab) tab = 'script';
+      if (!keepTab) tab = attached && jobs.job === attached ? 'data' : 'script';
     } catch (e) {
       error = errText(e);
       compared = null;
@@ -258,7 +265,11 @@
         Deploy with data…
       </button>
     {:else if compared?.aKind === 'database'}
-      <button class="btn primary" disabled={empty || busy} onclick={() => { acknowledged = false; confirming = true; }}>
+      <button
+        class="btn primary"
+        disabled={empty || busy || migrating()}
+        title={migrating() ? 'Waits for the data migration to finish or stop' : undefined}
+        onclick={() => { acknowledged = false; confirming = true; }}>
         Deploy…
       </button>
     {:else if compared?.aKind === 'project'}
@@ -268,6 +279,12 @@
     {/if}
   </header>
 
+  {#if migrating() && compared?.aKind === 'database'}
+    <div class="busy" role="status">
+      <span class="spinner"></span>
+      A data migration into <strong>{jobs.job?.meta.targetName}</strong> is running. Deploys wait until it finishes or is stopped.
+    </div>
+  {/if}
   {#if error}
     <div class="banner" role="alert"><strong>Could not compare.</strong><span>{error}</span><PgToolsHint {error} onready={compare} /></div>
   {:else if !compared}
@@ -366,13 +383,8 @@
               sql={script?.sql ?? ''}
               dangers={script?.dangers ?? []}
               bind:source={dataSource}
-              ondone={async (summary) => {
-                await ondeployed?.(`${script?.sql ?? ''}
-
-${summary}
-`);
-                await compare(true);
-              }}
+              meta={job ?? { dir: b, project: '', targetName: a }}
+              ondone={() => compare(true)}
             />
           </div>
         {/if}
@@ -434,7 +446,7 @@ ${summary}
       <button
         class="btn primary"
         class:danger-fill={script!.dangers.length}
-        disabled={busy || (script!.dangers.length > 0 && !acknowledged)}
+        disabled={busy || migrating() || (script!.dangers.length > 0 && !acknowledged)}
         onclick={deploy}>{busy ? 'Deploying…' : 'Deploy'}</button
       >
     {/snippet}
@@ -526,4 +538,5 @@ ${summary}
   .ack input { accent-color: var(--danger); }
   code { font: 12px var(--mono); color: var(--text); }
   .danger-fill { background: var(--danger) !important; border-color: var(--danger) !important; color: #fff !important; }
+  .busy { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 7px 12px; border-radius: 8px; background: var(--accent-soft); font-size: 12.5px; }
 </style>

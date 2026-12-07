@@ -162,6 +162,9 @@ example to move a database to a new server or to fill a new environment.
 - **Run it here or anywhere.** **Run migration** shows progress per table and can be stopped.
   **Save script** writes the same plan as a bash script for `psql`, with parallel batches
   through `xargs -P`.
+- **In the background.** A run keeps going while you work in other tabs or reload the page; the
+  status bar shows its progress, with **View** and **Stop**. One migration runs at a time, and
+  deploys wait until it finishes or is stopped.
 
 The copy uses the columns that both sides have, leaves out generated columns, copies partitions
 as their leaf tables and skips tables that belong to extensions.

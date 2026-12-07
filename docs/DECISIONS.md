@@ -107,6 +107,26 @@ Decision: The project workspace gets an activity bar: Project (files), Database,
 - New-object templates are placed by loading them and asking the project's folder rules (`structure.properties` included); child objects are appended to the table's file.
 Consequences: everything goes through `workspace::call`, so both shells get it with no shell changes. No DB-side migration table: it would show up as a difference on every compare.
 
+## ADR-021: A data migration is a background job, and blocks deploys until it ends
+
+**Context.** The run lived in the Data tab: opening another tab unmounted it, its progress was
+lost and the user had to start again, while the copy went on in the server. Nothing stopped a
+deploy or a second run into a database that was being filled.
+
+**Decision.**
+- The run is a job outside the tabs (`job.svelte.ts`): it polls the server, records the
+  deployment when the run succeeds, and the Data tab and the status bar only show it. The status
+  bar shows the phase and batches with **View** (opens the publish tab on the Data tab) and
+  **Stop**.
+- The server keeps what the run is (source, target, plan and the caller's notes) and returns the
+  latest run from `dataCurrent`, so a reloaded page attaches to a run that is still going.
+- One run at a time. `datamove::ensure_idle` refuses, while a run is going, new runs, plans and
+  every deploy: `Session::deploy_target` calls it, so the web server and the desktop app both
+  refuse. The UI disables **Deploy** and says why. Queries in the query editor are not blocked.
+
+**Consequences.** A run that ends while no page is open is not recorded in the project's
+deployments. In the desktop app the run belongs to the app's process: closing the app stops it.
+
 ## ADR-020: Data migration with the schema: a plan, batched parallel copy, and a script
 Status: accepted (2026-12-07), at the user's request ("Plan and script for batched and parallel data migration as well along with schema")
 Context: Publishing changes the target's schema only. Moving a database to a new server, or filling a new environment from an existing one, also needs the rows, and big tables need batches and parallel workers.

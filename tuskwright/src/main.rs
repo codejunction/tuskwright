@@ -197,7 +197,7 @@ fn print_plan(plan: &datamove::Plan) {
 /// Runs a planned migration, printing progress until it ends.
 fn run_data(source: &str, target: &str, plan: datamove::Plan, sql: &str) -> Result<(), String> {
     let batches = plan.batch_count();
-    let id = datamove::start(source, target, plan, sql)?;
+    let id = datamove::start(source, target, plan, sql, serde_json::Value::Null)?;
     let mut last = String::new();
     loop {
         let p = datamove::progress(&id)?;

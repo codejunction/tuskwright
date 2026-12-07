@@ -1,10 +1,12 @@
 <script lang="ts">
   // Data migration with the schema (ADR-020): copy the rows of a source database into the
   // publish target. Plans batches per table, saves the plan as a bash script, or runs it here
-  // with parallel workers and shows the progress.
+  // with parallel workers and shows the progress. The run itself is a background job
+  // (job.svelte.ts): leaving the tab does not stop or lose it.
   import { SvelteSet } from 'svelte/reactivity';
-  import { onDestroy, untrack } from 'svelte';
-  import { api, data, saveText, type DataOptions, type DataPlan, type DataProgress } from './api';
+  import { untrack } from 'svelte';
+  import { api, data, saveText, type DataOptions, type DataPlan } from './api';
+  import { jobs, migrating, startJob, stopJob, dismissJob, type JobMeta } from './job.svelte';
   import { load, store, mask, isUrl } from './prefs';
   import { toast, fail, errText } from './toast.svelte';
   import Modal from './Modal.svelte';
@@ -15,6 +17,7 @@
     sql,
     dangers,
     source = $bindable(''),
+    meta,
     ondone
   }: {
     target: string;
@@ -24,11 +27,25 @@
     dangers: string[];
     /** The database the rows come from; empty: no data copy. */
     source?: string;
-    ondone?: (summary: string) => Promise<void> | void;
+    /** Where the run records its deployment. */
+    meta: Omit<JobMeta, 'sql'>;
+    /** A run into this target ended while the pane was open. */
+    ondone?: () => void;
   } = $props();
 
+  /** The background run into this target, if any. */
+  const mine = $derived(jobs.job?.target === target ? jobs.job : null);
+  const attached = untrack(() => mine);
+
   type Knobs = Omit<DataOptions, 'tables'>;
-  let knobs = $state<Knobs>({ workers: 4, batchRows: 50000, truncate: false, skipTriggers: false, ...load('tw.dataOptions', {}) });
+  let knobs = $state<Knobs>({
+    workers: 4,
+    batchRows: 50000,
+    truncate: false,
+    skipTriggers: false,
+    ...load('tw.dataOptions', {}),
+    ...(attached ? attached.plan.options : {})
+  });
   $effect(() => store('tw.dataOptions', { workers: knobs.workers, batchRows: knobs.batchRows }));
 
   // The starting values only: later the fields drive `source`.
@@ -39,11 +56,11 @@
     source = choice === 'other' ? (isUrl(other) ? other.trim() : '') : choice;
   });
 
-  let plan = $state<DataPlan | null>(null);
+  let plan = $state<DataPlan | null>(untrack(() => (attached ? $state.snapshot(attached.plan) as DataPlan : null)));
   let planning = $state(false);
   let planError = $state('');
-  const picked = new SvelteSet<string>();
   const key = (t: { schema: string; name: string }) => `${t.schema}.${t.name}`;
+  const picked = new SvelteSet<string>(untrack(() => plan?.tables.map(key) ?? []));
 
   async function makePlan() {
     if (!source) return;
@@ -63,7 +80,10 @@
   }
   $effect(() => {
     const s = source;
-    untrack(() => (s ? makePlan() : (plan = null)));
+    untrack(() => {
+      if (attached && s === attached.source && plan) return; // showing the running job
+      return s ? makePlan() : (plan = null);
+    });
   });
 
   const stale = $derived(
@@ -98,48 +118,30 @@
   // ------------------------------------------------------------------ the run
   let confirming = $state(false);
   let acknowledged = $state(false);
-  let runId = $state('');
-  let progress = $state<DataProgress | null>(null);
-  let stopping = $state(false);
-  let poll: ReturnType<typeof setInterval> | undefined;
-  onDestroy(() => clearInterval(poll));
+  const progress = $derived(mine?.progress ?? null);
+  const runId = $derived(mine?.id ?? '');
+  const stopping = $derived(!!mine?.stopping);
+  /** Another target's migration is running: this one waits. */
+  const elsewhere = $derived(migrating() && !mine);
+
+  // Refresh the comparison when a run into this target ends while the pane is open.
+  let seen = untrack(() => jobs.ended);
+  $effect(() => {
+    if (jobs.ended !== seen && mine) untrack(() => ondone?.());
+    seen = jobs.ended;
+  });
 
   async function run() {
     if (!chosen) return;
     confirming = false;
-    stopping = false;
     try {
-      const plan = chosen;
-      runId = await data.run(source, target, plan, sql);
-      progress = null;
-      poll = setInterval(async () => {
-        try {
-          const p = await data.progress(runId);
-          progress = p;
-          if (!p.finished) return;
-          clearInterval(poll);
-          if (p.error) return;
-          const rows = p.tables.reduce((n, t) => n + t.rows, 0);
-          toast(`Migrated ${rows.toLocaleString()} rows in ${(p.millis / 1000).toFixed(1)} s`);
-          await ondone?.(
-            `-- Data copied from ${mask(source)}: ${p.tables.length} table(s), ${rows} row(s), ` +
-              `${plan.options.workers} worker(s), ${(p.millis / 1000).toFixed(1)} s\n` +
-              p.tables.map((t) => `--   ${t.table}: ${t.rows} row(s)`).join('\n')
-          );
-        } catch (e) {
-          clearInterval(poll);
-          fail(e);
-        }
-      }, 400);
+      await startJob(source, target, chosen, { ...meta, sql });
     } catch (e) {
       fail(e);
     }
   }
 
-  async function stop() {
-    stopping = true;
-    await data.stop(runId).catch(fail);
-  }
+  const stop = stopJob;
 
   const phases = [
     ['schema', 'Schema'],
@@ -193,7 +195,7 @@
       <button
         class="btn primary"
         onclick={() => { acknowledged = false; confirming = true; }}
-        disabled={!chosen?.tables.length || stale || running}>Run migration…</button
+        disabled={!chosen?.tables.length || stale || running || elsewhere}>Run migration…</button
       >
     </div>
 
@@ -222,7 +224,7 @@
           {#if running}
             <button class="btn" onclick={stop} disabled={stopping}>{stopping ? 'Stopping…' : 'Stop'}</button>
           {:else}
-            <button class="btn ghost" onclick={() => { runId = ''; progress = null; makePlan(); }}>Back to the plan</button>
+            <button class="btn ghost" onclick={() => { dismissJob(); makePlan(); }}>Back to the plan</button>
           {/if}
         </ol>
         {#if progress?.error}

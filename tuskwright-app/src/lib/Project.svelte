@@ -15,6 +15,7 @@
   import SourceField from './SourceField.svelte';
   import Terminal from './Terminal.svelte';
   import PgToolsHint from './PgToolsHint.svelte';
+  import { jobs, migrating, stopJob, recordDeployment as record } from './job.svelte';
 
   let { dir, onclose }: { dir: string; onclose: () => void } = $props();
 
@@ -206,15 +207,29 @@
   }
 
   async function recordDeployment(t: Target, sql: string) {
-    const stamp = new Date().toISOString().slice(0, 19) + 'Z';
-    const header = `-- Deployed by Tuskwright\n-- Project: ${name}\n-- Target: ${t.name} (${mask(t.url)})\n-- At: ${stamp}\n\n`;
     try {
-      await project.recordDeployment(dir, stamp, t.name, header + sql);
-      deployments = await project.deployments(dir);
-      gitStamp++;
+      await record(dir, name, t, sql);
+      await deploymentsChanged();
     } catch (e) {
       fail(e);
     }
+  }
+  async function deploymentsChanged() {
+    deployments = await project.deployments(dir);
+    gitStamp++;
+  }
+  // A background data migration recorded its deployment.
+  let recorded = jobs.recorded;
+  $effect(() => {
+    if (jobs.recorded !== recorded) deploymentsChanged().catch(fail);
+    recorded = jobs.recorded;
+  });
+
+  /** Opens the publish tab of the running migration. */
+  function viewJob() {
+    const j = jobs.job;
+    if (!j) return;
+    openChanges('publish', targets.find((t) => t.url === j.target) ?? { name: j.meta.targetName, url: j.target });
   }
 
   const historyTitle = (p: string) => {
@@ -638,6 +653,7 @@
                 aLabel="{t.target.name} · database"
                 bLabel="{name} · project"
                 sources={targets.filter((x) => x.url !== t.target.url)}
+                job={{ dir, project: name, targetName: t.target.name }}
                 ondeployed={(sql) => recordDeployment(t.target, sql)}
               />
             {:else}
@@ -703,6 +719,17 @@
     <span>{files.length} files</span>
     {#if target}<span>Target: {target.name} · {mask(target.url)}</span>{/if}
     <div class="grow"></div>
+    {#if migrating() && jobs.job}
+      {@const j = jobs.job}
+      {@const done = j.progress?.tables.reduce((n, t) => n + t.done, 0) ?? 0}
+      {@const all = j.plan.tables.reduce((n, t) => n + t.batches.length, 0)}
+      <span class="job" role="status">
+        <span class="spinner"></span>
+        Migrating data into {j.meta.targetName}{j.meta.dir === dir ? '' : ` (${j.meta.project})`} · {j.progress?.phase ?? 'schema'} · {done}/{all} batches
+        {#if j.meta.dir === dir}<button class="link-plain" onclick={viewJob}>View</button>{/if}
+        <button class="link-plain" onclick={stopJob} disabled={j.stopping}>{j.stopping ? 'Stopping…' : 'Stop'}</button>
+      </span>
+    {/if}
     {#if canTerminal}
       <button class="link-plain term-toggle" class:on={terminalOpen} onclick={toggleTerminal} title="A shell in the project folder (Ctrl+`)">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM5 6.5l2 1.5-2 1.5M8.5 10h2.5" /></svg> Terminal
@@ -892,4 +919,6 @@
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   code { font: 12px var(--mono); color: var(--text); }
   .danger-fill { background: var(--danger) !important; border-color: var(--danger) !important; color: #fff !important; }
+  .job { display: inline-flex; align-items: center; gap: 8px; color: var(--accent-strong); font-weight: 600; }
+  .job .link-plain { text-decoration: underline; }
 </style>

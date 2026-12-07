@@ -509,12 +509,19 @@ pub struct Progress {
 }
 
 struct Run {
+    seq: usize,
+    /// What the run is, for a client that attaches later: source, target, plan and the
+    /// caller's `meta`.
+    info: serde_json::Value,
     progress: Mutex<Progress>,
     stop: AtomicBool,
     started: std::time::Instant,
 }
 
 impl Run {
+    fn progress(&self) -> std::sync::MutexGuard<'_, Progress> {
+        self.progress.lock().unwrap_or_else(|e| e.into_inner())
+    }
     fn update(&self, f: impl FnOnce(&mut Progress)) {
         let mut p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut p);
@@ -529,15 +536,61 @@ fn runs() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Run>>> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
+/// Refuses while a migration runs: deploys and new runs wait until it finishes or is stopped.
+pub fn ensure_idle() -> Result<(), String> {
+    idle(&runs())
+}
+
+fn idle(all: &HashMap<String, Arc<Run>>) -> Result<(), String> {
+    match all.values().find(|r| !r.progress().finished) {
+        Some(r) => {
+            // The database name only: the URL can hold a password.
+            let url = r.info["target"].as_str().unwrap_or_default();
+            let db = url.split('?').next().unwrap_or_default().rsplit('/').next();
+            Err(format!(
+                "A data migration into {} is running. Wait for it to finish or stop it first.",
+                db.unwrap_or("the target")
+            ))
+        }
+        None => Ok(()),
+    }
+}
+
+/// The latest run, running or finished: `{ id, source, target, plan, meta, progress }`.
+pub fn current() -> Option<serde_json::Value> {
+    let (id, run) = runs()
+        .iter()
+        .max_by_key(|(_, r)| r.seq)
+        .map(|(id, r)| (id.clone(), r.clone()))?;
+    let mut v = run.info.clone();
+    v["progress"] = serde_json::to_value(progress(&id).ok()?).ok()?;
+    v["id"] = id.into();
+    Some(v)
+}
+
 /// Starts the migration in the background: `sql` is the schema script, split at
-/// `DATA_MARKER`. Returns the run's id for `progress` and `stop`.
-pub fn start(source: &str, target: &str, plan: Plan, sql: &str) -> Result<String, String> {
+/// `DATA_MARKER`. Returns the run's id for `progress` and `stop`. `meta` is kept for
+/// `current`. One run at a time.
+pub fn start(
+    source: &str,
+    target: &str,
+    plan: Plan,
+    sql: &str,
+    meta: serde_json::Value,
+) -> Result<String, String> {
     if source.trim_end_matches('/') == target.trim_end_matches('/') {
         return Err("The data source and the target are the same database.".into());
     }
+    let mut all = runs();
+    idle(&all)?;
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
-    let id = format!("data{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let id = format!("data{seq}");
+    let info =
+        serde_json::json!({ "source": source, "target": target, "plan": &plan, "meta": meta });
     let run = Arc::new(Run {
+        seq,
+        info,
         progress: Mutex::new(Progress {
             phase: "schema".into(),
             tables: plan
@@ -555,7 +608,8 @@ pub fn start(source: &str, target: &str, plan: Plan, sql: &str) -> Result<String
         stop: AtomicBool::new(false),
         started: std::time::Instant::now(),
     });
-    runs().insert(id.clone(), run.clone());
+    all.insert(id.clone(), run.clone());
+    drop(all);
     let (source, target, sql) = (source.to_owned(), target.to_owned(), sql.to_owned());
     std::thread::spawn(move || {
         let result =
@@ -1031,7 +1085,18 @@ ANALYZE;"
             customer.target_rows && customer.columns == ["id", "name"],
             "{plan:?}"
         );
-        let id = start(&src, &dst, plan, &sql).unwrap();
+        let id = start(
+            &src,
+            &dst,
+            plan.clone(),
+            &sql,
+            serde_json::json!({ "n": 1 }),
+        )
+        .unwrap();
+        // One run at a time, and no deploy while it runs.
+        assert!(ensure_idle().unwrap_err().contains("tw_data_dst"));
+        assert!(start(&src, &dst, plan, &sql, serde_json::Value::Null).is_err());
+        assert_eq!(super::current().unwrap()["meta"]["n"], 1);
         let p = loop {
             let p = progress(&id).unwrap();
             if p.finished {
@@ -1040,6 +1105,7 @@ ANALYZE;"
             std::thread::sleep(std::time::Duration::from_millis(100));
         };
         assert_eq!(p.error, None, "{p:?}");
+        assert!(ensure_idle().is_ok() && super::current().unwrap()["progress"]["finished"] == true);
         assert_eq!(p.tables.iter().map(|t| t.rows).sum::<u64>(), 32_100);
         let check = crate::dbtools::query(
             &dst,

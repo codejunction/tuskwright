@@ -178,8 +178,13 @@ export type DataProgress = {
 /** Data migration with the schema (`tuskwright::datamove`). `sql`: the script made with `data: true`. */
 export const data = {
   script: (plan: DataPlan, sql: string) => ws<{ text: string }>('dataScript', { data: { plan, sql } }).then((r) => r.text),
-  run: (source: string, target: string, plan: DataPlan, sql: string) =>
-    ws<{ id: string }>('dataRun', { data: { source, target, plan, sql } }).then((r) => r.id),
+  run: (source: string, target: string, plan: DataPlan, sql: string, meta: unknown) =>
+    ws<{ id: string }>('dataRun', { data: { source, target, plan, sql, meta } }).then((r) => r.id),
+  /** The latest run, running or finished (ADR-021). */
+  current: <M>() =>
+    ws<{ run: { id: string; source: string; target: string; plan: DataPlan; meta: M; progress: DataProgress } | null }>('dataCurrent', {}).then(
+      (r) => r.run
+    ),
   progress: (id: string) => ws<DataProgress>('dataProgress', { id }),
   stop: (id: string) => ws<object>('dataStop', { id })
 };
