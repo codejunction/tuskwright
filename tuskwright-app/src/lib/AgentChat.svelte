@@ -3,7 +3,9 @@
   // tools. Those run without asking (they have their own guardrails: no deploys, read-only
   // queries, only the project's .sql files); anything else the agent wants to do is asked here.
   import { onDestroy, tick } from 'svelte';
-  import { agent, type AgentEvent, type AgentOption } from './api';
+  import { agent, isDesktop, type AgentEvent, type AgentOption } from './api';
+  import { openUrl } from '@tauri-apps/plugin-opener';
+  import { markdown } from './markdown';
   import { load, store } from './prefs';
   import { errText } from './toast.svelte';
   import Select from './Select.svelte';
@@ -114,12 +116,22 @@
   }
   onDestroy(stop);
 
-  /** Text and ``` code blocks, alternating. */
-  const parts = (t: string) => t.split(/```[^\n]*\n?/);
-  /** Text with **bold** and `code` split out. */
-  const inline = (t: string) => t.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/);
-  const bold = (x: string) => x.length > 4 && x.startsWith('**') && x.endsWith('**');
-  const code = (x: string) => x.length > 2 && x.startsWith('`') && x.endsWith('`');
+  /** In the agent's text: a link opens in the browser, a code block is copied (unless text in it is selected). */
+  async function click(e: MouseEvent) {
+    const el = e.target as Element;
+    const a = el.closest('a');
+    if (a) {
+      e.preventDefault();
+      if (isDesktop) await openUrl(a.href);
+      else window.open(a.href, '_blank', 'noopener');
+      return;
+    }
+    const block = el.closest<HTMLElement>('.code');
+    if (!block || getSelection()?.toString()) return;
+    await navigator.clipboard.writeText(block.querySelector('pre')?.textContent ?? '');
+    block.dataset.copied = '';
+    setTimeout(() => delete block.dataset.copied, 1200);
+  }
   const mark: Record<string, string> = { completed: '✓', failed: '✕' };
 </script>
 
@@ -147,11 +159,8 @@
       {#if it.kind === 'user'}
         <div class="user">{it.text}</div>
       {:else if it.kind === 'text'}
-        <div class="text">
-          {#each parts(it.text) as p, j (j)}
-            {#if j % 2}<pre>{p}</pre>{:else if p.trim()}<p>{#each inline(p.trim()) as x, k (k)}{#if bold(x)}<strong>{x.slice(2, -2)}</strong>{:else if code(x)}<code>{x.slice(1, -1)}</code>{:else}{x}{/if}{/each}</p>{/if}
-          {/each}
-        </div>
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div class="text" onclick={click}>{@html markdown(it.text)}</div>
       {:else if it.kind === 'tool'}
         <div class="tool" class:bad={it.status === 'failed'} title={it.title}>
           {#if mark[it.status]}<span class="mk">{mark[it.status]}</span>{:else}<span class="spinner"></span>{/if}
@@ -219,9 +228,31 @@
   .muted { color: var(--muted); }
   .hint { margin: auto 0 0; font-size: 12.5px; line-height: 1.5; }
   .user { align-self: flex-end; max-width: 90%; background: var(--accent-soft); border-radius: 10px 10px 2px 10px; padding: 6px 10px; white-space: pre-wrap; }
-  .text p { margin: 0 0 6px; white-space: pre-wrap; line-height: 1.5; }
-  .text code { font: 12px var(--mono); background: var(--surface-2); padding: 0 3px; border-radius: 3px; }
-  .text pre { margin: 0 0 6px; padding: 8px; background: var(--surface-2); border-radius: 6px; font: 12px var(--mono); overflow-x: auto; }
+  .text { line-height: 1.5; overflow-wrap: anywhere; }
+  .text :global(:is(p, ul, ol, blockquote, table, .code, h1, h2, h3, h4, h5, h6)) { margin: 0 0 8px; }
+  .text :global(:is(h1, h2, h3, h4, h5, h6)) { font-size: 13.5px; font-weight: 650; margin-top: 12px; }
+  .text :global(h1) { font-size: 15px; }
+  .text :global(h2) { font-size: 14px; }
+  .text :global(:is(ul, ol)) { padding-left: 20px; }
+  .text :global(li) { margin: 2px 0; }
+  .text :global(li > :is(ul, ol, p)) { margin: 2px 0; }
+  .text :global(blockquote) { padding: 2px 10px; border-left: 3px solid var(--border-strong); color: var(--muted); }
+  .text :global(hr) { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
+  .text :global(a) { color: var(--accent); }
+  .text :global(code) { font: 12px var(--mono); background: var(--surface-2); padding: 0 3px; border-radius: 3px; }
+  .text :global(table) { border-collapse: collapse; font-size: 12px; display: block; overflow-x: auto; }
+  .text :global(:is(th, td)) { border: 1px solid var(--border); padding: 3px 8px; text-align: left; }
+  .text :global(th) { background: var(--surface-2); font-weight: 600; }
+  .text :global(.code) { position: relative; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); cursor: copy; }
+  .text :global(.code:hover) { border-color: var(--border-strong); }
+  .text :global(.code pre) { margin: 0; padding: 8px 10px; overflow-x: auto; }
+  .text :global(.code code) { background: none; padding: 0; }
+  .text :global(.code .lang) { position: absolute; top: 4px; right: 8px; font-size: 10.5px; color: var(--faint); }
+  .text :global(.code:hover .lang), .text :global(.code[data-copied] .lang) { visibility: hidden; }
+  .text :global(.code::after) { content: 'Copy'; position: absolute; top: 4px; right: 6px; padding: 1px 6px; border-radius: 4px; font-size: 11px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); opacity: 0; transition: opacity 0.12s; }
+  .text :global(.code:hover::after) { opacity: 1; }
+  .text :global(.code[data-copied]::after) { content: 'Copied'; opacity: 1; color: var(--accent); }
+  .text :global(:is(p, li, ul, ol, table, .code):last-child) { margin-bottom: 0; }
   .tool { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); min-width: 0; }
   .tool .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tool .mk { color: var(--accent); width: 12px; text-align: center; }

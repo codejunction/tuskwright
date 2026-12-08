@@ -1,6 +1,6 @@
 {
   "name": "tuskwright-app",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "",
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "test": "node --experimental-strip-types --no-warnings scripts/markdown.check.ts",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "tauri": "tauri"
   },
@@ -26,7 +27,8 @@
     "@tauri-apps/plugin-opener": "^2",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
-    "codemirror": "^6.0.2"
+    "codemirror": "^6.0.2",
+    "marked": "^18.4.1"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^3.0.10",
