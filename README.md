@@ -126,7 +126,8 @@ staging and prod, each with its own database. From there:
 - **Docs** writes schema documentation from the project (see the picture below): an ER diagram of the tables and their
   foreign keys, then every table, column, key, index, view and function with its comment. Save it
   as `SCHEMA.md` in the project, or anywhere; the Markdown includes the diagram as Mermaid, which
-  GitHub and GitLab draw.
+  GitHub and GitLab draw. Boxes widen for long names and show types by their short names
+  (`timestamptz`, `varchar`); anything still too long ends in "…" and shows in full on hover.
 - A terminal in the project folder (`` Ctrl+` ``): PowerShell on Windows (PowerShell 7 when
   installed), your `$SHELL` elsewhere, or `TUSKWRIGHT_SHELL`.
 

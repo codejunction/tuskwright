@@ -68,7 +68,7 @@
         <svg viewBox="0 0 16 16" class:closed={collapsed.has(key)}><path d="M4 6l4 4 4-4" /></svg>
       </button>
       <button class="label" onclick={() => (s.file ? onopen(s.file) : toggle(key))}>
-        <span class="ico schema-ico"></span>{s.schema}
+        <span class="ico schema-ico"></span><span class="nm">{s.schema}</span>
       </button>
       {#if onadd}
         <button class="act" title="New object in {s.schema}" aria-label="New object in {s.schema}" onclick={() => onadd(s.schema)}>+</button>
@@ -86,7 +86,7 @@
         {#if !collapsed.has(kkey) || filter}
           {#each list as f (f.path)}
             <div class="node file" class:on={active === f.path}>
-              <button class="label" onclick={() => onopen(f)} title={f.path}><span class="ico k-{kind.toLowerCase()}"></span>{f.name}</button>
+              <button class="label" onclick={() => onopen(f)} title={f.path}><span class="ico k-{kind.toLowerCase()}"></span><span class="nm">{f.name}</span></button>
               {@render actions?.(f)}
             </div>
           {/each}
@@ -105,7 +105,7 @@
     {#if !collapsed.has(kkey) || filter}
       {#each list as f (f.path)}
         <div class="node file top" class:on={active === f.path}>
-          <button class="label" onclick={() => onopen(f)} title={f.path}><span class="ico"></span>{f.name}</button>
+          <button class="label" onclick={() => onopen(f)} title={f.path}><span class="ico"></span><span class="nm">{f.name}</span></button>
           {@render actions?.(f)}
         </div>
       {/each}
@@ -121,6 +121,7 @@
   .node { display: flex; align-items: center; gap: 2px; width: 100%; height: 26px; padding: 0 8px; font-size: 12.5px; }
   .node:hover { background: var(--hover); }
   .label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; text-align: left; height: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .node.schema .label { font-weight: 600; }
   .node.kind { padding-left: 22px; color: var(--muted); }
   .node em { font-style: normal; font-size: 11px; color: var(--faint); }

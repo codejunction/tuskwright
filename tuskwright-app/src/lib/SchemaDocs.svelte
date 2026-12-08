@@ -24,7 +24,24 @@
   const tables = $derived((schemas ?? []).flatMap((s) => s.tables));
 
   // ---- ER layout: a table sits one column right of every table it references.
-  const W = 220, HEAD = 26, ROW = 19, GAP_X = 90, GAP_Y = 26, PAD = 16;
+  const HEAD = 26, ROW = 19, GAP_X = 90, GAP_Y = 26, PAD = 16, MIN_W = 200, MAX_W = 460, NAME_MAX_W = 600;
+  // Character widths of the monospace labels (0.6em at 12, 11.5 and 11 px).
+  const NAME_CH = 7.2, COL_CH = 6.9, TYPE_CH = 6.6;
+  const fit = (s: string, n: number) => (s.length > n ? s.slice(0, Math.max(1, n - 1)) + '…' : s);
+  const colLabel = (c: TableDoc['columns'][number]) => c.name + (c.pk ? ' PK' : c.references ? ' FK' : '');
+  // PostgreSQL's own short names for the long types.
+  const short = (t: string) =>
+    t.replace(/^timestamp(\(\d+\))? with time zone/, 'timestamptz$1').replace(/^timestamp(\(\d+\))? without time zone/, 'timestamp$1')
+      .replace(/^time(\(\d+\))? with time zone/, 'timetz$1').replace(/^time(\(\d+\))? without time zone/, 'time$1')
+      .replace(/^character varying/, 'varchar').replace(/^character\b/, 'char').replace(/^double precision/, 'float8');
+  const typeLabel = (c: TableDoc['columns'][number]) => fit(short(c.type), 20) + (c.nullable ? '' : ' ·');
+  /** A box wide enough for its name (up to NAME_MAX_W) and its widest row (up to MAX_W). */
+  const boxWidth = (t: TableDoc) =>
+    Math.max(
+      MIN_W,
+      Math.min(NAME_MAX_W, t.name.length * NAME_CH + 20),
+      ...t.columns.map((c) => Math.min(MAX_W, colLabel(c).length * COL_CH + typeLabel(c).length * TYPE_CH + 34))
+    );
   const layout = $derived.by(() => {
     const byName = new Map(tables.map((t) => [t.name, t]));
     const level = new Map<string, number>();
@@ -39,15 +56,20 @@
     tables.forEach((t) => depth(t, new Set()));
     const cols: TableDoc[][] = [];
     for (const t of tables) (cols[level.get(t.name)!] ??= []).push(t);
-    const box = new Map<string, { x: number; y: number; h: number }>();
-    cols.forEach((col, i) => {
+    // Every box in a column of the diagram takes that column's widest box.
+    const box = new Map<string, { x: number; y: number; w: number; h: number }>();
+    let x = PAD;
+    for (const col of cols) {
+      if (!col) continue;
+      const w = Math.max(...col.map(boxWidth));
       let y = PAD;
-      for (const t of col ?? []) {
+      for (const t of col) {
         const h = HEAD + ROW * t.columns.length + 6;
-        box.set(t.name, { x: PAD + i * (W + GAP_X), y, h });
+        box.set(t.name, { x, y, w, h });
         y += h + GAP_Y;
       }
-    });
+      x += w + GAP_X;
+    }
     const links = tables.flatMap((t) =>
       t.foreign_keys.flatMap((f) => {
         const from = box.get(t.name), to = box.get(f.table);
@@ -56,12 +78,12 @@
         const y1 = from.y + HEAD + ROW * row + ROW / 2;
         const target = byName.get(f.table)!;
         const y2 = to.y + HEAD + ROW * Math.max(0, target.columns.findIndex((c) => c.name === f.refs[0])) + ROW / 2;
-        const x1 = from.x, x2 = to.x + W;
+        const x1 = from.x, x2 = to.x + to.w;
         const bend = Math.max(40, Math.abs(x1 - x2) / 2);
         return [{ key: `${t.name}.${f.name}`, d: `M${x1},${y1} C${x1 - bend},${y1} ${x2 + bend},${y2} ${x2},${y2}`, x1, y1, x2, y2, label: f.name }];
       })
     );
-    const width = Math.max(...[...box.values()].map((b) => b.x + W), 0) + PAD;
+    const width = Math.max(...[...box.values()].map((b) => b.x + b.w), 0) + PAD;
     const height = Math.max(...[...box.values()].map((b) => b.y + b.h), 0) + PAD;
     return { box, links, width, height };
   });
@@ -113,12 +135,17 @@
             {#each tables as t (t.name)}
               {@const b = layout.box.get(t.name)!}
               <g class="table" transform="translate({b.x},{b.y})" role="button" tabindex="0" onclick={() => jump(t.name)} onkeydown={(e) => e.key === 'Enter' && jump(t.name)}>
-                <rect class="frame" width={W} height={b.h} rx="7" />
-                <path class="head" d="M0,7 a7,7 0 0 1 7,-7 h{W - 14} a7,7 0 0 1 7,7 v{HEAD - 7} h-{W} z" />
-                <text class="tname" x="10" y="17">{t.name}</text>
+                <title>{t.name}</title>
+                <rect class="frame" width={b.w} height={b.h} rx="7" />
+                <path class="head" d="M0,7 a7,7 0 0 1 7,-7 h{b.w - 14} a7,7 0 0 1 7,7 v{HEAD - 7} h-{b.w} z" />
+                <text class="tname" x="10" y="17">{fit(t.name, Math.floor((b.w - 20) / NAME_CH))}</text>
                 {#each t.columns as c, i (c.name)}
-                  <text class="col" class:pk={c.pk} class:fk={c.references} x="10" y={HEAD + ROW * i + 14}>{c.name}{c.pk ? ' PK' : c.references ? ' FK' : ''}</text>
-                  <text class="type" x={W - 10} y={HEAD + ROW * i + 14} text-anchor="end">{c.type.length > 16 ? c.type.slice(0, 15) + '…' : c.type}{c.nullable ? '' : ' ·'}</text>
+                  {@const type = typeLabel(c)}
+                  <g>
+                    <title>{c.name} {c.type}{c.nullable ? '' : ' NOT NULL'}</title>
+                    <text class="col" class:pk={c.pk} class:fk={c.references} x="10" y={HEAD + ROW * i + 14}>{fit(colLabel(c), Math.floor((b.w - 34 - type.length * TYPE_CH) / COL_CH))}</text>
+                    <text class="type" x={b.w - 10} y={HEAD + ROW * i + 14} text-anchor="end">{type}</text>
+                  </g>
                 {/each}
               </g>
             {/each}
@@ -177,7 +204,7 @@
   .pad { padding: 16px; }
   .body { flex: 1; overflow: auto; padding: 4px 22px 30px; }
   h2 { font-size: 15px; margin: 20px 0 10px; }
-  h3 { font-size: 13.5px; margin: 0 0 6px; }
+  h3 { font-size: 13.5px; margin: 0 0 6px; overflow-wrap: anywhere; }
   .kind { font: 600 10.5px var(--sans, inherit); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-right: 4px; }
   .er { overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); max-height: 62vh; }
   svg { display: block; }
@@ -198,7 +225,7 @@
   table { border-collapse: collapse; width: 100%; font-size: 12.5px; background: var(--surface); border: 1px solid var(--border); }
   th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11.5px; background: var(--bg); }
   th, td { padding: 5px 9px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  code { font: 12px var(--mono); }
+  code { font: 12px var(--mono); overflow-wrap: anywhere; }
   .tag { margin-left: 6px; font: 600 10px var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--accent-soft); color: var(--accent-strong); }
   .ref { margin-left: 6px; font-size: 11.5px; color: var(--accent); }
   .other { margin: 6px 0 0; padding-left: 18px; font-size: 12px; display: grid; gap: 2px; }
