@@ -58,7 +58,7 @@ the scripts offer to download the PostgreSQL client tools for Tuskwright (see
 
 | Variable | Effect |
 |---|---|
-| `TUSKWRIGHT_VERSION` | Install a given release, e.g. `v0.1.4` (default: latest) |
+| `TUSKWRIGHT_VERSION` | Install a given release, e.g. `v0.1.5` (default: latest) |
 | `TUSKWRIGHT_INSTALL` | Install into another folder (default: where it is already installed) |
 | `TUSKWRIGHT_PG_TOOLS` | `1` downloads the PostgreSQL client tools when `pg_dump` is missing, `0` skips them (default: ask) |
 | `TUSKWRIGHT_FORCE` | `1` reinstalls when that version is already installed |
@@ -329,10 +329,14 @@ jobs:
 `claude` or `devin` command on your computer with your own sign-in. The agent works in the
 project folder and gets Tuskwright's tools (below) without any setup:
 
+<img alt="The assistant: Claude Code answers what publishing to develop would change, using Tuskwright's compare" src="docs/screenshots/assistant.png" width="100%">
+
 - Tuskwright's tools run without asking: they carry their own guardrails.
 - Anything else the agent wants to do (a shell command, a file outside the project's SQL
   files) is asked in the chat first: **Allow**, allow for this session, or **Reject**. Options
-  that would stop the agent asking for good are not offered.
+  that would stop the agent asking for good are not offered. What the agent's own settings
+  already allow is not asked: Claude Code, for one, runs read-only commands such as `git diff`
+  by itself.
 - When a turn ends, the project's files and git changes reload, so you can review what changed.
 - **Stop** ends the current turn; **New chat** starts over.
 

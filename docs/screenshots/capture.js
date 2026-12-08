@@ -214,5 +214,17 @@ GROUP BY c.name;`);
   await page.getByRole('button', { name: 'Docs', exact: true }).click();
   await page.getByText('Diagram').waitFor({ timeout: 30000 });
   await shot('docs');
-  return 'captured home, editor, publish-light, publish-dark, script, query, git, environments, data, rollback, explain, docs';
+
+  // ---- the assistant: Claude Code (signed in on this computer) answers with Tuskwright's tools
+  await page.getByRole('button', { name: 'Assistant', exact: true }).click();
+  await page.getByRole('button', { name: 'Start Claude Code' }).click();
+  const ask = page.getByPlaceholder(/Ask Claude Code/);
+  await ask.waitFor({ timeout: 60000 });
+  await ask.fill('What would publishing to develop change, and could it lose data?');
+  await page.keyboard.press('Enter');
+  await page.locator('.chat .text').first().waitFor({ timeout: 180000 });
+  await page.getByRole('button', { name: 'Send' }).waitFor({ timeout: 180000 });
+  await page.locator('.chat .list').evaluate((el) => (el.scrollTop = 0)); // the question and its tool calls
+  await shot('assistant');
+  return 'captured home, editor, publish-light, publish-dark, script, query, git, environments, data, rollback, explain, docs, assistant';
 }

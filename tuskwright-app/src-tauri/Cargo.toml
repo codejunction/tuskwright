@@ -1,6 +1,6 @@
 [package]
 name = "tuskwright-app"
-version = "0.1.4"
+version = "0.1.5"
 description = "Tuskwright: PostgreSQL schema-as-code desktop app"
 license = "Apache-2.0"
 edition = "2024"

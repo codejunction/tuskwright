@@ -26,7 +26,8 @@ tag when `README.md` or `docs/screenshots/` did not change since the previous ta
 [`docs/screenshots/capture.js`](screenshots/capture.js) builds the demo and takes every README
 image. It needs a PostgreSQL server with a `shop` database (the script drops and creates the
 `sales` schema there, and drops and creates the `shop_new` database for the data migration
-scene) and [playwright-cli](https://github.com/microsoft/playwright-cli).
+scene), [playwright-cli](https://github.com/microsoft/playwright-cli), and the `claude` command
+signed in for the assistant scene (it asks one question and waits up to three minutes).
 
 ```sh
 # 1. The UI, built into the CLI
