@@ -1,5 +1,10 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workflow-dark.gif">
+  <img alt="Tuskwright's workflow as a loop: import a database as one file per object, edit, build and commit, compare, publish to develop, promote to staging and prod, check for drift, and pull changes made in the database back into the project" src="docs/images/workflow-light.gif" width="700">
+</picture>
+
 # Tuskwright
 
 **PostgreSQL schema-as-code. Keep your database as a project, review every change, publish with confidence.**
