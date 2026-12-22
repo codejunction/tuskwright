@@ -100,6 +100,8 @@ pub struct Plugin {
     replies: Receiver<String>,
     /// The last lines it wrote to standard error.
     said: Arc<Mutex<VecDeque<String>>>,
+    /// Ends when standard error does.
+    listening: Option<std::thread::JoinHandle<()>>,
     calls: u64,
 }
 
@@ -144,7 +146,7 @@ impl Plugin {
                 }
             });
         }
-        if let Some(err) = child.stderr.take() {
+        let listening = child.stderr.take().map(|err| {
             let said = said.clone();
             std::thread::spawn(move || {
                 for line in BufReader::new(err).lines().map_while(Result::ok) {
@@ -154,8 +156,8 @@ impl Plugin {
                         s.pop_front();
                     }
                 }
-            });
-        }
+            })
+        });
         let mut p = Plugin {
             manifest: Manifest {
                 name: String::new(),
@@ -168,6 +170,7 @@ impl Plugin {
             child,
             replies,
             said,
+            listening,
             calls: 0,
         };
         let me = json!({
@@ -249,7 +252,13 @@ impl Plugin {
                     return Err(self.failed(method, "no reply in time"));
                 }
                 Err(RecvTimeoutError::Disconnected) => {
-                    std::thread::sleep(Duration::from_millis(50)); // its last words
+                    // Its last words, unless a program it started keeps standard error open.
+                    let end = Instant::now() + STOP;
+                    while self.listening.as_ref().is_some_and(|l| !l.is_finished())
+                        && Instant::now() < end
+                    {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
                     return Err(self.failed(method, "the plugin stopped"));
                 }
             }

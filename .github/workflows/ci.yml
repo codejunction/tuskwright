@@ -13,7 +13,13 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test -- --nocapture
+      - run: |
+          set -o pipefail
+          cargo test -- --nocapture 2>&1 | tee test.log
+      # Where the failure shows without signing in.
+      - if: failure()
+        run: |
+          [ -f test.log ] && grep -A12 "panicked at" test.log | head -40 | sed 's/^/::error::/'
   plugins:
     runs-on: ubuntu-latest
     defaults:
