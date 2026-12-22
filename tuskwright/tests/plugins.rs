@@ -8,10 +8,10 @@ use tuskwright::plugins::Plugin;
 const TOKEN: &str = "t0ps3cret";
 const PASSWORD: &str = "p@ss-w0rd";
 
-/// Cargo builds the examples along with the tests, next to them.
+/// Cargo builds the examples along with the tests, in a folder next to the program.
 fn plugin_folder() -> PathBuf {
-    let me = std::env::current_exe().unwrap();
-    let dir = me.parent().unwrap().parent().unwrap().join("examples");
+    let program = Path::new(env!("CARGO_BIN_EXE_tuskwright"));
+    let dir = program.parent().unwrap().join("examples");
     let exe = format!("tuskwright-plugin-fake{}", std::env::consts::EXE_SUFFIX);
     // `cargo test` builds it, `cargo test --test plugins` does not.
     assert!(
