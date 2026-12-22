@@ -2,6 +2,7 @@
 //! (Apache-2.0, TAXTELECOM LLC); see `rust/DECISIONS.md`.
 
 pub mod agent;
+mod conn;
 pub mod convert;
 pub mod danger;
 pub mod datamove;
@@ -39,6 +40,8 @@ pub enum Error {
     Parse(String),
     /// The SQL parsed but could not be loaded into the schema model.
     Load(String),
+    /// A script stopped, with the part before that in the database already (ADR-029).
+    Unfinished(String),
 }
 
 impl std::fmt::Display for Error {
@@ -46,6 +49,7 @@ impl std::fmt::Display for Error {
         match self {
             Self::Parse(m) => write!(f, "parse error: {m}"),
             Self::Load(m) => write!(f, "load error: {m}"),
+            Self::Unfinished(m) => write!(f, "deployed in part: {m}"),
         }
     }
 }

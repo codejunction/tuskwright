@@ -35,8 +35,9 @@ the way SQL Database Projects does in VS Code. It browses a live database and ru
 does. And it handles git: changes, diffs, commits, pull and push.
 
 Tuskwright is a Rust port of [pgCodeKeeper](https://github.com/pgcodekeeper/pgcodekeeper-core). It
-reads and writes the pgCodeKeeper project format, so existing projects open unchanged, and it
-produces the same migration scripts, byte for byte, on pgCodeKeeper's own test fixtures.
+reads and writes the pgCodeKeeper project format, so existing projects open unchanged (ignore lists
+are [not read yet](#compatibility)), and it produces the same migration scripts, byte for byte, on
+pgCodeKeeper's own test fixtures.
 
 ## Install
 
@@ -146,7 +147,9 @@ staging and prod, each with its own database. From there:
 - Pick the objects to deploy. The script follows dependency order and is regenerated as you pick.
 - Script options:
   - transaction wrapping, `IF EXISTS` / `IF NOT EXISTS` and drop-before-create;
-  - `CREATE INDEX CONCURRENTLY`, `NOT VALID` constraints and skipping function body checks;
+  - `CREATE INDEX CONCURRENTLY`, one index at a time after the rest of the script and outside its
+    transaction, as PostgreSQL requires;
+  - `NOT VALID` constraints and skipping function body checks;
   - ignoring column order, owners and privileges.
 - **Safe by default.** Statements that can lose data are listed with the table or column they hit and
   how many rows hold data there, and need explicit confirmation, for example
@@ -234,6 +237,18 @@ as their leaf tables and skips tables that belong to extensions.
   transaction that is rolled back, so an `UPDATE` or `DELETE` changes nothing) and shows real
   times. The slowest steps are listed first, each step shows its own share of the time, and row
   estimates off by 10× or more are flagged.
+
+### Connections and TLS
+
+A connection is a `postgres://` URL. TLS works as in `psql`, for reading and for deploying:
+
+- By default the connection is encrypted when the server offers it, and the server's certificate
+  is not checked.
+- To check it, add `sslmode=verify-full` and the certificate to trust, for example for Amazon RDS
+  `?sslmode=verify-full&sslrootcert=/path/to/global-bundle.pem`. `sslrootcert=system` trusts the
+  authorities your computer trusts.
+- `sslmode=disable` turns TLS off. `PGSSLMODE` and `PGSSLROOTCERT` set either for every
+  connection that does not say.
 
 ### Source control
 
@@ -388,7 +403,8 @@ Read-only transactions stop writes in that database, but not functions that reac
 |---|---|
 | Compare engine (model, diff, dependency ordering, script) | All of pgCodeKeeper's PostgreSQL diff fixtures pass: 312/312, plus 84/84 selected-object fixtures |
 | Project format | Export, load and partial update; 635/635 fixture inputs round-trip losslessly |
-| Live databases | Schemas read through `pg_dump`; scripts run with tokio-postgres, TLS through rustls |
+| Ignore lists | `.pgcodekeeperignore` is not read yet: deploying a project that has one takes `--allow IGNORE_LIST`, or a confirmation in the app |
+| Live databases | Schemas read through `pg_dump`; scripts run with tokio-postgres, TLS through rustls with `psql`'s `sslmode` and `sslrootcert` |
 | SQL parsing | PostgreSQL's own parser through `pg_query` |
 
 The [decision records](docs/DECISIONS.md) explain where and why Tuskwright differs from pgCodeKeeper.

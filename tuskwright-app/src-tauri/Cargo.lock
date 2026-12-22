@@ -4715,6 +4715,7 @@ name = "tuskwright"
 version = "0.1.6"
 dependencies = [
  "futures-util",
+ "percent-encoding",
  "pg_query",
  "portable-pty",
  "rustls",
@@ -4725,6 +4726,7 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tokio-postgres-rustls",
+ "x509-cert",
 ]
 
 [[package]]

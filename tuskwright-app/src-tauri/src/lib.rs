@@ -62,13 +62,13 @@ fn script(
 }
 
 #[tauri::command]
-async fn deploy(sql: String, state: State<'_, Shared>) -> Result<(), String> {
+async fn deploy(sql: String, state: State<'_, Shared>) -> Result<serde_json::Value, String> {
     let url = with(&state, |s| s.deploy_target())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        tuskwright::live::run_sql(&url, &sql).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let unfinished =
+        tauri::async_runtime::spawn_blocking(move || tuskwright::live::deploy(&url, &sql))
+            .await
+            .map_err(|e| e.to_string())??;
+    Ok(serde_json::json!({ "unfinished": unfinished }))
 }
 
 #[tauri::command]

@@ -12,10 +12,16 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 pub const MARKER: &str = ".pgcodekeeper";
+/// The objects pgCodeKeeper leaves out of a comparison. Not read yet (ADR-030).
+pub const IGNORE_LIST: &str = ".pgcodekeeperignore";
 pub const ALT_DIRS_FILE: &str = "structure.properties";
 pub const EXPORT_VERSION: &str = "0.6.0";
 pub const GROUP_DELIMITER: &str =
     "\n\n--------------------------------------------------------------------------------\n\n";
+
+pub fn has_ignore_list(dir: &Path) -> bool {
+    dir.join(IGNORE_LIST).is_file()
+}
 
 /// `DirRule`: which directory a kind of object goes to.
 #[derive(Debug, Clone)]

@@ -71,6 +71,8 @@ pub struct Compared {
 pub struct Script {
     pub sql: String,
     pub dangers: Vec<&'static str>,
+    /// Indexes built concurrently, on their own after the rest (ADR-029).
+    pub builds: usize,
 }
 
 /// What a source string names: `database`, `project` or `dump`.
@@ -177,7 +179,12 @@ impl Session {
                 .map(|d| d.name())
                 .collect()
         };
-        Ok(Script { sql, dangers })
+        let builds = crate::live::concurrent_builds(&sql);
+        Ok(Script {
+            sql,
+            dangers,
+            builds,
+        })
     }
 
     /// The database to deploy to: A, when A is one.

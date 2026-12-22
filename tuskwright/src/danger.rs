@@ -3,6 +3,7 @@
 
 use pg_query::NodeEnum;
 use pg_query::protobuf::{AlterTableType, ObjectType};
+use std::path::Path;
 
 /// `DangerStatement`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -12,6 +13,8 @@ pub enum Danger {
     DropColumn,
     RestartWith,
     Update,
+    /// Not a statement: the project has an ignore list, which nothing here reads yet (ADR-030).
+    IgnoreList,
 }
 
 impl Danger {
@@ -22,6 +25,7 @@ impl Danger {
             Danger::DropColumn => "DROP_COLUMN",
             Danger::RestartWith => "RESTART_WITH",
             Danger::Update => "UPDATE",
+            Danger::IgnoreList => "IGNORE_LIST",
         }
     }
 
@@ -32,6 +36,7 @@ impl Danger {
             Danger::DropColumn,
             Danger::RestartWith,
             Danger::Update,
+            Danger::IgnoreList,
         ]
         .into_iter()
         .find(|d| d.name().eq_ignore_ascii_case(s))
@@ -77,6 +82,31 @@ pub fn check(sql: &str, allowed: &[Danger]) -> Result<Vec<Danger>, String> {
     found.dedup();
     found.retain(|d| !allowed.contains(d));
     Ok(found)
+}
+
+/// Why `script`, made for the project (or other source) `project`, does not run: what `allow` does
+/// not name.
+pub fn refuse(script: &str, project: &str, allow: &[Danger]) -> Result<(), String> {
+    if script.trim().is_empty() {
+        return Ok(());
+    }
+    if crate::project::has_ignore_list(Path::new(project)) && !allow.contains(&Danger::IgnoreList) {
+        return Err(format!(
+            "not deployed: the project has an ignore list ({}), which Tuskwright does not read \
+             yet, so this script can change or drop what the list hides. Go through it, then \
+             allow it with --allow IGNORE_LIST",
+            crate::project::IGNORE_LIST
+        ));
+    }
+    let dangers = check(script, allow)?;
+    if dangers.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&str> = dangers.iter().map(|d| d.name()).collect();
+    Err(format!(
+        "not deployed: the script has {} (allow with --allow)",
+        names.join(", ")
+    ))
 }
 
 /// What a statement that loses data touches, and how many rows hold data there (ADR-023).
@@ -240,6 +270,38 @@ mod tests {
                 ("UPDATE", "s.t".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn refuses_what_is_not_allowed() {
+        let dir = std::env::temp_dir().join(format!("tw-ignore-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let project = dir.to_str().unwrap();
+        let (view, table) = ("DROP VIEW s.v;", "DROP TABLE s.t;");
+        assert_eq!(refuse(view, project, &[]), Ok(()));
+        let e = refuse(table, project, &[]).unwrap_err();
+        assert!(e.contains("DROP_TABLE"), "{e}");
+        assert_eq!(refuse(table, project, &[Danger::DropTable]), Ok(()));
+
+        // An ignore list may hide any of it, and allowing one thing does not allow the other.
+        std::fs::write(dir.join(".pgcodekeeperignore"), "SHOW ALL\n").unwrap();
+        let ignore = Danger::from_name("IGNORE_LIST").expect("a name for --allow");
+        for (sql, allow) in [(view, vec![]), (table, vec![Danger::DropTable])] {
+            let e = refuse(sql, project, &allow).unwrap_err();
+            assert!(
+                e.contains(".pgcodekeeperignore") && e.contains("IGNORE_LIST"),
+                "{e}"
+            );
+        }
+        assert!(
+            refuse(table, project, &[ignore])
+                .unwrap_err()
+                .contains("DROP_TABLE")
+        );
+        assert_eq!(refuse(table, project, &[ignore, Danger::DropTable]), Ok(()));
+        // Nothing to deploy, as in a promotion of rows only.
+        assert_eq!(refuse("", project, &[]), Ok(()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

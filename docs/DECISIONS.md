@@ -107,6 +107,69 @@ Decision: The project workspace gets an activity bar: Project (files), Database,
 - New-object templates are placed by loading them and asking the project's folder rules (`structure.properties` included); child objects are appended to the table's file.
 Consequences: everything goes through `workspace::call`, so both shells get it with no shell changes. No DB-side migration table: it would show up as a difference on every compare.
 
+## ADR-030: A project with an ignore list is not deployed unasked
+
+**Context.** pgCodeKeeper leaves what `.pgcodekeeperignore` names out of its comparisons (ADR-007
+keeps the file). Tuskwright does not read it yet (MAP.md, `ignorelist/`), so a deploy dropped
+views and functions that a team had hidden on purpose, without a warning.
+
+**Decision.** Until it is read, such a project counts as something to allow, like losing data:
+`deploy` and `env deploy|promote|rollback` refuse without `--allow IGNORE_LIST`, and the app says
+what the comparison holds and asks for confirmation. `danger::refuse` decides for every command.
+
+**Consequences.** A pipeline for such a project stops until someone has gone through the script and
+allowed it. This goes when the list is read.
+
+## ADR-029: Concurrent index builds follow the script
+
+**Context.** "Build indexes concurrently" never did. With the script in a transaction (the app's
+default) `CONCURRENTLY` was left out without a word, as in the original; without one PostgreSQL
+refused it, because `run_sql` sends the script in one message and that is a transaction too.
+
+**Decision.**
+- **Script.** Concurrent builds come after the rest, outside its transaction (`convert::Concurrent`,
+  `Phase::Post`). A changed index is built as `tw_new_<name>` and then swapped in, so the table
+  always has one. Built in the script as ever: an index on a table the script creates or on a
+  partitioned one, one that a foreign key in the script needs, and a changed one whose columns or
+  functions change too.
+- **Running.** `live::execute` sends the statements that need it on their own and the rest in one
+  batch as before. A failed build leaves an index that is not valid, which `pg_dump` does not show
+  and which stops the next try: a build's own is dropped, an older one is named in the error.
+- **In part.** A script that stops after its first batch is `Error::Unfinished`. The deployment is
+  recorded with the reason, because the database did change, and the command fails.
+
+**Consequences.** With concurrent builds a deploy is no longer all or nothing; the confirmation says
+so. The scripts differ from the original's for this option, which no fixture covers (ADR-005).
+
+## ADR-028: Connections follow libpq's rules for TLS
+
+**Context.** Tuskwright reads a database with `pg_dump`, which is libpq, and runs scripts, queries
+and data copies on it with tokio-postgres and rustls (ADR-008, ADR-016). libpq checks no
+certificate unless told to; rustls checked every one against those the computer trusts. So on a
+server with a certificate of its own (Amazon RDS, Ubuntu's PostgreSQL package, any self-signed
+one) comparing worked and deploying failed, with "error performing TLS handshake" and no reason.
+
+**Decision.** `conn.rs` makes every connection. `sslmode` and `sslrootcert` mean what they mean to
+libpq, and come from the URL, else from `PGSSLMODE` and `PGSSLROOTCERT`:
+
+| `sslmode` | TLS | The server's certificate |
+|---|---|---|
+| `disable` | no | |
+| `prefer` (the default), `allow` | when the server has it | checked when `sslrootcert` is given |
+| `require` | yes | checked when `sslrootcert` is given or `~/.postgresql/root.crt` is there |
+| `verify-ca` | yes | signed by a root certificate |
+| `verify-full` | yes | signed by a root certificate, and for this host |
+
+`sslrootcert=system` means the authorities the computer trusts, and `verify-full`. A connection
+that fails says why: `live::describe` adds the errors behind tokio-postgres's own. The tests in
+`conn.rs` connect to a TLS server of their own, with the certificates in `tests/tls`.
+
+**Consequences.** By default an impostor in the server's place goes unnoticed, as with `psql`;
+`verify-full` rules it out, and the README says how. Where libpq's `prefer` goes on without TLS
+after a failed handshake, Tuskwright stops and gives the reason. rustls checks only version 3
+certificates that name the host in `subjectAltName`. Version 1 ones, which the commands in
+PostgreSQL's manual make with OpenSSL 3.0, work unchecked and with TLS 1.3. No client certificates.
+
 ## ADR-027: The assistant chat: Claude Code and Devin in the app
 
 **Context.** The user asked for a chat panel in the app, with Claude Code as well as Devin.

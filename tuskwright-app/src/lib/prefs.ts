@@ -40,7 +40,7 @@ export const defaultOptions: Options = {
 export const optionLabels: [keyof Options, string, string][] = [
   ['transaction', 'Wrap in a transaction', 'START TRANSACTION … COMMIT'],
   ['ifExists', 'IF EXISTS / IF NOT EXISTS', 'Tolerate objects that are already there'],
-  ['concurrently', 'Build indexes concurrently', 'CREATE INDEX CONCURRENTLY'],
+  ['concurrently', 'Build indexes concurrently', 'CREATE INDEX CONCURRENTLY, after the transaction'],
   ['dropBeforeCreate', 'Drop before create', 'For functions, views and triggers'],
   ['notValid', 'Add constraints NOT VALID', 'Then VALIDATE them separately'],
   ['commentsToEnd', 'Comments at the end', ''],

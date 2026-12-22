@@ -72,7 +72,9 @@ fn create(st: St, script: &mut Script, name: &str) {
         sb.push_str("UNIQUE ");
     }
     sb.push_str("INDEX ");
-    if script.settings.concurrently_mode && !script.settings.add_transaction {
+    // Not a matter of `add_transaction`, as in the original: `convert.rs` keeps these out of the
+    // transaction (ADR-029).
+    if script.settings.concurrently_mode {
         sb.push_str("CONCURRENTLY ");
     }
     if i.inherit.is_some() || script.settings.generate_exists {
@@ -158,6 +160,27 @@ pub fn creation_sql(st: St, script: &mut Script) {
     super::append_comments(st, script);
 }
 
+/// Builds `new` under another name and then puts it in the place of `old`, so that the table is
+/// never without the index (ADR-029).
+pub fn replace_sql(old: St, new: St, script: &mut Script) {
+    let name = format!("tw_new_{}", old.name());
+    create(new, script, &name);
+    let mut swap = script.sibling();
+    super::drop_sql(old, &mut swap, false);
+    swap.add_statement(format!(
+        "ALTER INDEX {}.{} RENAME TO {}",
+        quote(old.schema_name()),
+        quote(&name),
+        old.quoted_name()
+    ));
+    super::append_comments(new, &mut swap);
+    // One statement to the script, which keeps only the first of equal ones.
+    script.add_statement(format!(
+        "START TRANSACTION;\n\n{}\n\nCOMMIT TRANSACTION",
+        swap.full_script()
+    ));
+}
+
 fn compare_unalterable(a: &Index, b: &Index) -> bool {
     same_columns(&a.columns, &b.columns)
         && a.unique == b.unique
@@ -179,20 +202,6 @@ pub fn alter_sql(old: St, new: St, script: &mut Script) -> State {
     let start = script.size();
     let (o, n) = (idx(old), idx(new));
     if !compare_unalterable(o, n) || (o.inherit.is_some() && o.inherit != n.inherit) {
-        if script.settings.concurrently_mode {
-            let tmp = format!("tmp{}_{}", 0, old.name());
-            create(new, script, &tmp);
-            script.add_statement("BEGIN TRANSACTION");
-            super::drop_sql(old, script, script.settings.generate_exists);
-            script.add_statement(format!(
-                "ALTER INDEX {}.{} RENAME TO {}",
-                quote(old.schema_name()),
-                quote(&tmp),
-                old.quoted_name()
-            ));
-            super::append_comments(new, script);
-            script.add_statement("COMMIT TRANSACTION");
-        }
         return State::Recreate;
     }
     if o.inherit.is_none()

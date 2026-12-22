@@ -20,6 +20,8 @@ export type SourceKind = 'database' | 'project' | 'dump';
 export interface Script {
   sql: string;
   dangers: string[];
+  /** Indexes built concurrently, on their own after the rest. */
+  builds: number;
 }
 export interface Options {
   transaction: boolean;
@@ -85,7 +87,8 @@ export const api = {
   compare: (a: string, b: string, options: Options) => call<Compared>('compare', { a, b, options }),
   objectSql: (id: number) => call<{ a: string | null; b: string | null }>('objectSql', { id }),
   script: (ids: number[], options: Options) => call<Script>('script', { ids, options }),
-  deploy: (sql: string) => call<unknown>('deploy', { sql }),
+  /** `unfinished`: why it stopped, when only the part before that is deployed. */
+  deploy: (sql: string) => call<{ unfinished: string | null }>('deploy', { sql }),
   /** Plans copying a database's rows into A (the session's target), whose schema becomes B's. */
   dataPlan: (source: string, options: DataOptions) => call<DataPlan>('dataPlan', { source, options }),
   updateProject: (ids: number[]) => call<{ files: number }>('updateProject', { ids }),
@@ -99,6 +102,8 @@ export type PgTools = { pgDump: string; version: string | null; downloaded: bool
 /** Project management (`tuskwright::workspace`). */
 const ws = <T,>(cmd: string, args: Record<string, unknown>) => call<T>(cmd, args, true);
 export const project = {
+  /** pgCodeKeeper's ignore list, which Tuskwright does not read yet (ADR-030). */
+  hasIgnoreList: (dir: string) => ws<boolean>('hasIgnoreList', { dir }),
   isProject: (dir: string) => ws<boolean>('isProject', { dir }),
   create: (dir: string) => ws<object>('createProject', { dir }),
   files: (dir: string) => ws<ProjectFile[]>('projectFiles', { dir }),

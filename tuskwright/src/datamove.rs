@@ -4,7 +4,7 @@
 
 use crate::convert::DATA_MARKER;
 use crate::kinds::{column, table};
-use crate::live::{describe, tls};
+use crate::live::describe;
 use crate::model::{Db, Kind, quote, quote_string};
 use futures_util::SinkExt;
 use serde::{Deserialize, Serialize};
@@ -231,13 +231,7 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 }
 
 async fn connect(url: &str) -> Result<Client, String> {
-    let (client, conn) = tokio_postgres::connect(url, tls().map_err(|e| e.to_string())?)
-        .await
-        .map_err(|e| format!("connect: {}", describe(&e)))?;
-    tokio::spawn(async move {
-        let _ = conn.await;
-    });
-    Ok(client)
+    Ok(crate::conn::connect(url).await?.0)
 }
 
 fn db_err(what: &str) -> impl Fn(tokio_postgres::Error) -> String + '_ {
@@ -753,7 +747,8 @@ async fn execute(
     drop(pairs);
     run.update(|p| p.phase = "post-data".into());
     if !post.is_empty() {
-        dst.batch_execute(post).await.map_err(db_err("post-data"))?;
+        let done = crate::live::execute(&dst, post).await;
+        done.map_err(|e| format!("post-data: {e}"))?;
     }
     run.update(|p| p.phase = "finish".into());
     if let Some(q) = plan.sequences_sql() {

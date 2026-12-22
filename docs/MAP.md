@@ -13,7 +13,7 @@ Acceptance: the `it/diff/pg` fixtures byte for byte (ADR-005), plus `it/depcies/
 | 0 | `hasher/` | rust-anything bridge + record + gate | open |
 | 0 | `pg/utils/` (`PgDiffUtils`, quoting, keywords) | rust-anything bridge + record + gate | ported in `utils-rs` (2,343 cases recorded; fmt/clippy/tests pass); diff blocked by rust-anything bug B-2 |
 | 0 | `utils/` (string/file helpers used by the pg engine) | rust-anything bridge + record + gate | open |
-| 0 | `ignorelist/`, `dependencieslist/` (own small grammars) | hand-written parser, recorded cases | open |
+| 0 | `ignorelist/`, `dependencieslist/` (own small grammars) | hand-written parser, recorded cases | open; until then deploys ask first (ADR-030) |
 | 1 | Engine core: `api/schema`, `base/schema`, `pg/schema` (all 60 PG object classes), `pg/parser/**` rewritten on pg_query (ADR-003, ADR-014), dump loader, dependency analysis (ADR-015), `model/difftree`, `model/graph`, `script/` | rewrite, held to fixtures | **done 2026-12-03. `it/diff/pg`: 312/312 (22 skipped, ADR-010). `it/depcies/pg`: 84/84 (1 skipped, ADR-010).** fmt + clippy `-D warnings` clean. Project loader/exporter (`pg/project`, ADR-007) moves to wave 4 with the CLI |
 | 2 | Live databases: read via `pg_dump` (ADR-016), run scripts via tokio-postgres + rustls (ADR-008) | new | **done 2026-12-03**, checked end to end on PostgreSQL 16. Later: port `pg/jdbc` catalog readers, recorded against test servers |
 | 3 | `pg/formatter/`, `base/formatter/` | rewrite on pg_query tokens, held to `pg/formatter` fixtures | open |

@@ -3,7 +3,7 @@
   // side, and the script that turns A into B. Deploys it when A is a database; writes B's
   // objects into A when A is a project.
   import { SvelteSet } from 'svelte/reactivity';
-  import { api, envApi, saveText, type Compared, type Loss, type Node, type Options, type Script } from './api';
+  import { api, envApi, project, saveText, type Compared, type Loss, type Node, type Options, type Script } from './api';
   import { sqlView, mergeView } from './cm';
   import { load, store, defaultOptions, optionLabels, mask, isUrl } from './prefs';
   import { toast, fail, errText } from './toast.svelte';
@@ -186,6 +186,15 @@
     }, 120);
   });
 
+  /** The project's ignore list is not read yet, so what it hides is compared like the rest (ADR-030). */
+  let ignoreList = $state(false);
+  $effect(() => {
+    const dirs = job ? [job.dir] : [a, b].filter((s) => !isUrl(s));
+    Promise.all(dirs.map(project.hasIgnoreList)).then((r) => (ignoreList = r.includes(true)), fail);
+  });
+  /** What has to be confirmed before the script runs. */
+  const risks = $derived([...(script?.dangers ?? []), ...(ignoreList && script?.sql.trim() ? ['IGNORE_LIST'] : [])]);
+
   /** What the script loses, with the rows in A that hold data there (ADR-023). */
   let losses = $state<Loss[] | null>(null);
   $effect(() => {
@@ -233,10 +242,12 @@
     try {
       const sql = script.sql;
       if (job) await ensureBaseline(job.dir, job.targetName, a);
-      await api.deploy(sql);
+      const { unfinished } = await api.deploy(sql);
       confirming = false;
-      toast('Deployed');
-      await ondeployed?.(sql);
+      if (unfinished) fail(unfinished);
+      else toast('Deployed');
+      // Part of a script is a deployment too: the history has to have it.
+      await ondeployed?.(unfinished ? `${sql}\n\n-- Not finished:\n${unfinished.replace(/^/gm, '-- ')}\n` : sql);
       await compare();
     } catch (e) {
       fail(e);
@@ -323,6 +334,12 @@
     <div class="busy" role="status">
       <span class="spinner"></span>
       A data migration into <strong>{jobs.job?.meta.targetName}</strong> is running. Deploys wait until it finishes or is stopped.
+    </div>
+  {/if}
+  {#if ignoreList && nodes.length}
+    <div class="warn note" role="status">
+      This project has an ignore list (<code>.pgcodekeeperignore</code>), which Tuskwright does not read yet. What it hides is
+      listed here too, and is changed or dropped like the rest: clear it on the left first.
     </div>
   {/if}
   {#if error}
@@ -428,7 +445,7 @@
                 target={a}
                 {sources}
                 sql={mode === 'data' ? '' : (script?.sql ?? '')}
-                dangers={mode === 'data' ? [] : (script?.dangers ?? [])}
+                dangers={mode === 'data' ? [] : risks}
                 asIs={mode === 'data'}
                 bind:source={dataSource}
                 meta={job ?? { dir: b, project: '', targetName: a }}
@@ -496,6 +513,15 @@
 {#if confirming && script}
   <Modal title="Deploy?" onclose={() => (confirming = false)}>
     <p>The script runs on <code>{mask(a)}</code> as one batch.</p>
+    {#if script.builds}
+      <p>
+        {script.builds === 1 ? 'One index is' : `${script.builds} indexes are`} built concurrently: on {script.builds === 1 ? 'its' : 'their'} own
+        after the batch, because PostgreSQL does not allow it in a transaction. If a build fails, the rest stays deployed.
+      </p>
+    {/if}
+    {#if ignoreList}
+      <p>It can also change or drop what the project's ignore list hides: Tuskwright does not read that list yet.</p>
+    {/if}
     {#if script.dangers.length}
       <div class="dangers">
         <span>It can lose data:</span>
@@ -503,14 +529,16 @@
       </div>
       {@render lossList()}
       <p class="small">A rollback brings back the schema, not the rows: back up the data first if you need it.</p>
+    {/if}
+    {#if risks.length}
       <label class="ack"><input type="checkbox" bind:checked={acknowledged} /> {lostRows ? `I understand ${lostRows.toLocaleString()} rows of data will be lost` : 'I understand and want to deploy anyway'}</label>
     {/if}
     {#snippet foot()}
       <button class="btn" onclick={() => (confirming = false)}>Cancel</button>
       <button
         class="btn primary"
-        class:danger-fill={script!.dangers.length}
-        disabled={busy || migrating() || (script!.dangers.length > 0 && !acknowledged)}
+        class:danger-fill={risks.length}
+        disabled={busy || migrating() || (risks.length > 0 && !acknowledged)}
         onclick={deploy}>{busy ? 'Deploying…' : 'Deploy'}</button
       >
     {/snippet}
@@ -608,5 +636,6 @@
   .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
   .seg button { border: 0; background: none; padding: 5px 12px; color: var(--muted); font-size: 12.5px; }
   .seg button.on { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+  .note { margin: 8px 14px; }
   .warn { margin-bottom: 8px; padding: 7px 10px; border-radius: 8px; background: var(--changed-soft); font-size: 12.5px; }
 </style>

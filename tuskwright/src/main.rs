@@ -43,7 +43,8 @@ enum Cmd {
         /// Print the script without running it.
         #[arg(long)]
         dry_run: bool,
-        /// Dangerous statements to allow (DROP_TABLE, ALTER_COLUMN, DROP_COLUMN, RESTART_WITH, UPDATE).
+        /// Dangerous statements to allow (DROP_TABLE, ALTER_COLUMN, DROP_COLUMN, RESTART_WITH,
+        /// UPDATE), or IGNORE_LIST to deploy a project that has a .pgcodekeeperignore.
         #[arg(long, value_delimiter = ',')]
         allow: Vec<String>,
         #[command(flatten)]
@@ -173,7 +174,8 @@ struct RunOpts {
     /// Print the script and what it would lose, without running it.
     #[arg(long)]
     dry_run: bool,
-    /// Dangerous statements to allow (DROP_TABLE, ALTER_COLUMN, DROP_COLUMN, RESTART_WITH, UPDATE).
+    /// Dangerous statements to allow (DROP_TABLE, ALTER_COLUMN, DROP_COLUMN, RESTART_WITH,
+    /// UPDATE), or IGNORE_LIST to deploy a project that has a .pgcodekeeperignore.
     #[arg(long, value_delimiter = ',')]
     allow: Vec<String>,
 }
@@ -198,7 +200,7 @@ struct ScriptOpts {
     /// Add constraints NOT VALID, then validate them.
     #[arg(long)]
     not_valid: bool,
-    /// Build indexes CONCURRENTLY.
+    /// Build indexes CONCURRENTLY: one at a time after the rest, outside its transaction.
     #[arg(long)]
     concurrently: bool,
     /// SET check_function_bodies = false.
@@ -378,20 +380,14 @@ fn env_deploy(
     for l in &losses {
         eprintln!("loses data: {l}");
     }
-    let dangers = danger::check(&script, &allowed(&run.allow)?)?;
-    if !dangers.is_empty() {
-        let names: Vec<&str> = dangers.iter().map(|d| d.name()).collect();
-        return Err(format!(
-            "not deployed: the script has {} (allow with --allow)",
-            names.join(", ")
-        ));
-    }
+    danger::refuse(&script, dir, &allowed(&run.allow)?)?;
     if run.dry_run {
         eprintln!("dry run: nothing changed");
         return Ok(ExitCode::SUCCESS);
     }
     envs::ensure_baseline(dir, &e.name, &url)?;
     let mut body = format!("{}{script}", d.note);
+    let mut result = Ok(ExitCode::SUCCESS);
     match (plan, d.data) {
         (Some(p), Some((from, _))) => {
             let tables = p.tables.len();
@@ -401,11 +397,20 @@ fn env_deploy(
                 envs::mask(&from)
             ));
         }
-        _ => live::run_sql(&url, &script).map_err(|e| e.to_string())?,
+        _ => match live::run_sql(&url, &script) {
+            Ok(()) => {}
+            // Part of it is deployed, so it is recorded too.
+            Err(why @ tuskwright::Error::Unfinished(_)) => {
+                body.push_str(&live::unfinished_note(&why.to_string()));
+                result = Err(why.to_string());
+            }
+            Err(why) => return Err(why.to_string()),
+        },
     }
     let path = envs::record(dir, e, &url, &body, &script, d.commit)?;
-    eprintln!("deployed to {}; recorded {path}", e.name);
-    Ok(ExitCode::SUCCESS)
+    let part = if result.is_err() { " in part" } else { "" };
+    eprintln!("deployed{part} to {}; recorded {path}", e.name);
+    result
 }
 
 fn env_cmd(cmd: EnvCmd) -> Result<ExitCode, String> {
@@ -605,14 +610,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     return Ok(ExitCode::SUCCESS);
                 }
                 println!("{script}");
-                let dangers = danger::check(&script, &allowed(&allow)?)?;
-                if !dangers.is_empty() {
-                    let names: Vec<&str> = dangers.iter().map(|d| d.name()).collect();
-                    return Err(format!(
-                        "not deployed: the script has {} (allow with --allow)",
-                        names.join(", ")
-                    ));
-                }
+                danger::refuse(&script, &source, &allowed(&allow)?)?;
                 if !dry_run {
                     run_data(from, &db, plan, &script)?;
                 }
@@ -623,14 +621,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 return Ok(ExitCode::SUCCESS);
             }
             println!("{script}");
-            let dangers = danger::check(&script, &allowed(&allow)?)?;
-            if !dangers.is_empty() {
-                let names: Vec<&str> = dangers.iter().map(|d| d.name()).collect();
-                return Err(format!(
-                    "not deployed: the script has {} (allow with --allow)",
-                    names.join(", ")
-                ));
-            }
+            danger::refuse(&script, &source, &allowed(&allow)?)?;
             if !dry_run {
                 live::run_sql(&db, &script).map_err(|e| e.to_string())?;
                 eprintln!("deployed");

@@ -532,6 +532,7 @@ pub fn call(cmd: &str, a: Args) -> Option<Result<serde_json::Value, String>> {
                 json!({ "markdown": crate::docs::markdown(&d, &a.name), "docs": d })
             }),
         "gitBehind" => Ok(json!(crate::git::behind(&a.dir, &a.from, &a.to))),
+        "hasIgnoreList" => Ok(json!(project::has_ignore_list(Path::new(&a.dir)))),
         "isProject" => Ok(json!(project::is_project(Path::new(&a.dir)))),
         _ => return None,
     })

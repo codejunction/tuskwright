@@ -178,11 +178,12 @@ async fn run(st: &Shared, cmd: &str, body: Value) -> Result<Value, Response> {
                 let s = guard.as_ref().ok_or_else(|| bad("compare first".into()))?;
                 s.deploy_target().map_err(bad)?
             };
-            tokio::task::spawn_blocking(move || crate::live::run_sql(&url, &args.sql))
-                .await
-                .map_err(|e| bad(e.to_string()))?
-                .map_err(|e| bad(e.to_string()))?;
-            Ok(json!({}))
+            let unfinished =
+                tokio::task::spawn_blocking(move || crate::live::deploy(&url, &args.sql))
+                    .await
+                    .map_err(|e| bad(e.to_string()))?
+                    .map_err(bad)?;
+            Ok(json!({ "unfinished": unfinished }))
         }
         "dataPlan" => {
             let args: DataPlanArgs = parse(body)?;

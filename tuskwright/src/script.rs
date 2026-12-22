@@ -87,6 +87,17 @@ impl Script {
         }
     }
 
+    /// Adds the other script's statements after everything else, the transaction included.
+    pub fn add_after(&mut self, other: &Script) {
+        for s in other.statements.iter().flatten() {
+            self.add(s.clone(), Phase::Post, false);
+        }
+    }
+
+    pub fn has(&self, phase: Phase) -> bool {
+        !self.statements[phase as usize].is_empty()
+    }
+
     /// `getSQLWithSeparator`: no separator after a block comment or on a line comment.
     fn with_separator(&self, sql: String, need_separator: bool) -> String {
         if !need_separator || sql.ends_with("*/") || sql.starts_with("--") {
