@@ -5,7 +5,9 @@ import { project } from './api';
 import { load, store } from './prefs';
 import { toast } from './toast.svelte';
 
-export type Env = { name: string; url: string };
+/** `provider`: a plugin knows where the database is, and there is no `url` (ADR-031). What else the
+ * file says about such an environment is kept as it is. */
+export type Env = { name: string; url: string; provider?: string; provider_resource_id?: string; [more: string]: unknown };
 
 const FILE = '.tuskwright/environments.json';
 export const defaultEnvs = (): Env[] => ['develop', 'staging', 'prod'].map((name) => ({ name, url: '' }));
@@ -29,8 +31,8 @@ export async function loadEnvs(dir: string): Promise<Env[]> {
     return [];
   }
   const secrets = load<Record<string, string>>(secretsKey(dir), {});
-  return (saved ?? []).map((e) => ({
-    name: e.name,
+  return (saved ?? []).map((e) => ({ ...e, url: e.url ?? '' })).map((e) => ({
+    ...e,
     url: secrets[e.name] && !PASSWORD.test(e.url) ? e.url.replace(/^(postgres(?:ql)?:\/\/[^:@/]+)@/i, `$1:${secrets[e.name]}@`) : e.url
   }));
 }
@@ -41,9 +43,12 @@ export async function saveEnvs(dir: string, envs: Env[]) {
   const shared = envs.map((e) => {
     const m = e.url.trim().match(PASSWORD);
     if (m) secrets[e.name] = m[2];
-    return { name: e.name.trim(), url: e.url.trim().replace(PASSWORD, '$1@') };
+    const { url, ...rest } = e;
+    const saved = { ...rest, name: e.name.trim() };
+    return e.provider ? saved : { ...saved, url: url.trim().replace(PASSWORD, '$1@') };
   });
-  await project.write(dir, FILE, JSON.stringify({ environments: shared }, null, 2) + '\n');
+  const version = envs.some((e) => e.provider) ? { version: 2 } : {};
+  await project.write(dir, FILE, JSON.stringify({ ...version, environments: shared }, null, 2) + '\n');
   store(secretsKey(dir), secrets);
 }
 

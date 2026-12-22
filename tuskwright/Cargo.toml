@@ -22,6 +22,7 @@ tokio-postgres-rustls = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
 x509-cert = { version = "0.2", default-features = false }
+tuskwright-plugin-sdk = { path = "../plugins/sdk", version = "0.1" }
 portable-pty = "0.9.0"
 sha2 = "0.10"
 

@@ -231,10 +231,12 @@ impl Guard {
                 }
                 Ok(out)
             }
-            "compare" => self.on(&arg("env"), |url| {
-                let s = Settings::default();
-                let target = crate::live::load(url, &s).map_err(|e| e.to_string())?;
-                let wanted = crate::load_source(dir, &s).map_err(|e| e.to_string())?;
+            "compare" => self.on(&arg("env"), |l| {
+                let (url, s) = (l.url.as_str(), Settings::default());
+                let mut target = crate::live::load(url, &s).map_err(|e| e.to_string())?;
+                let mut wanted = crate::load_source(dir, &s).map_err(|e| e.to_string())?;
+                crate::plugins::apply(&l.rules, &mut target);
+                crate::plugins::apply(&l.rules, &mut wanted);
                 let script = crate::diff_dbs(&target, &wanted, &s);
                 if script.trim().is_empty() {
                     return Ok("up to date: nothing to deploy".into());
@@ -249,8 +251,8 @@ impl Guard {
             }),
             "drift" => {
                 let env = arg("env");
-                self.on(&env, |url| {
-                    let c = envs::drift(dir, &env, url)?;
+                self.on(&env, |l| {
+                    let c = envs::drift(dir, &env, l)?;
                     Ok(match c.is_empty() {
                         true => format!("{env} matches its last deployment"),
                         false => c.join("\n"),
@@ -267,9 +269,9 @@ impl Guard {
                 ) {
                     return Err("query runs one SELECT, EXPLAIN or SHOW. Change the schema in the project files; a person deploys it.".into());
                 }
-                self.on(&arg("env"), |url| {
+                self.on(&arg("env"), |l| {
                     let q = format!("BEGIN READ ONLY;\nSET LOCAL statement_timeout = '10s';\n{sql}\n;\nROLLBACK;");
-                    let run = dbtools::query(url, &q, "")?;
+                    let run = dbtools::query(&l.url, &q, "")?;
                     if let Some(e) = run.error {
                         return Err(e);
                     }
@@ -304,7 +306,7 @@ impl Guard {
     fn on(
         &self,
         env: &str,
-        f: impl FnOnce(&str) -> Result<String, String>,
+        f: impl FnOnce(&envs::Link) -> Result<String, String>,
     ) -> Result<String, String> {
         if !self.envs.iter().any(|e| e == env) {
             return Err(format!(
@@ -312,9 +314,9 @@ impl Guard {
                 self.envs.join(", ")
             ));
         }
-        let url = envs::connect_url(&envs::find(&envs::load(&self.dir)?, env)?)?;
-        let hide = |t: String| t.replace(&url, &envs::mask(&url));
-        f(&url).map(hide).map_err(hide)
+        let l = envs::link(&envs::find(&envs::load(&self.dir)?, env)?, None)?;
+        let hide = |t: String| crate::plugins::redact(&t.replace(&l.url, &envs::mask(&l.url)));
+        f(&l).map(hide).map_err(hide)
     }
 
     fn log(&self, tool: &str, args: &Value, ok: bool) {
@@ -325,7 +327,7 @@ impl Guard {
                 .create(true)
                 .append(true)
                 .open(d.join("agent-log.jsonl"))?;
-            writeln!(f, "{line}")
+            writeln!(f, "{}", crate::plugins::redact(&line.to_string()))
         });
     }
 }

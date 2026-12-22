@@ -1870,7 +1870,16 @@ dependencies = [
  "tokio-postgres-rustls",
  "tokio-rustls",
  "tower",
+ "tuskwright-plugin-sdk",
  "x509-cert",
+]
+
+[[package]]
+name = "tuskwright-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

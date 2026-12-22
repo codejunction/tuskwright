@@ -5,6 +5,7 @@
 //! with `TUSKWRIGHT_<ENV>_PASSWORD` (or `PGPASSWORD`), or the whole URL with `TUSKWRIGHT_<ENV>_URL`;
 //! `<ENV>` is the name in capitals with anything but letters and digits as `_`.
 
+use crate::plugins::{self, Plugin, sdk::Purpose, sdk::SchemaRules};
 use crate::workspace::SNAPSHOT_DIR;
 use std::path::Path;
 
@@ -12,7 +13,48 @@ use std::path::Path;
 pub struct Env {
     pub name: String,
     /// As saved in the project: without a password, possibly empty.
+    #[serde(default)]
     pub url: String,
+    /// The plugin that knows where the database is, in place of `url` (ADR-031).
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub provider_resource_id: String,
+    #[serde(default)]
+    pub connection_purpose: Purpose,
+    #[serde(default)]
+    pub hooks: Hooks,
+    /// Goes before the provider's own rules, field by field.
+    #[serde(default)]
+    pub schema_rules_override: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What the provider does around a deployment.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct Hooks {
+    pub pre_deploy_backup: bool,
+    pub pre_deploy: bool,
+    pub post_deploy: bool,
+}
+
+impl Env {
+    /// Where the database is, for people: no secret in it.
+    pub fn place(&self) -> String {
+        match &self.provider {
+            Some(p) => format!("{p}: {}", self.provider_resource_id),
+            None => mask(&self.url),
+        }
+    }
+}
+
+/// An environment ready to use.
+pub struct Link {
+    pub url: String,
+    pub rules: SchemaRules,
+    pub plugin: Option<Plugin>,
+    /// The connections the provider advises to stay under.
+    pub max_workers: Option<usize>,
 }
 
 #[derive(serde::Deserialize)]
@@ -28,6 +70,33 @@ pub fn load(dir: &str) -> Result<Vec<Env>, String> {
     })?;
     let f: File = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(f.environments)
+}
+
+/// Adds an environment at a provider to the project's file, after the others.
+pub fn add_provider(dir: &str, name: &str, provider: &str, resource: &str) -> Result<(), String> {
+    if !crate::project::is_project(Path::new(dir)) {
+        return Err(format!("{dir} is not a project"));
+    }
+    let path = Path::new(dir).join(".tuskwright/environments.json");
+    // As JSON, to keep what is in there and not known here.
+    let mut file: serde_json::Value = match std::fs::read_to_string(&path) {
+        Ok(t) => serde_json::from_str(&t).map_err(|e| format!("{}: {e}", path.display()))?,
+        Err(_) => serde_json::json!({ "environments": [] }),
+    };
+    let list = file["environments"]
+        .as_array_mut()
+        .ok_or("no environments in the file")?;
+    if list.iter().any(|e| e["name"] == name) {
+        return Err(format!("the project has a {name} already"));
+    }
+    list.push(serde_json::json!({
+        "name": name, "provider": provider, "provider_resource_id": resource
+    }));
+    file["version"] = 2.into();
+    let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+    let written = std::fs::create_dir_all(Path::new(dir).join(".tuskwright"))
+        .and_then(|()| std::fs::write(&path, text + "\n"));
+    written.map_err(|e| format!("{}: {e}", path.display()))
 }
 
 pub fn find(envs: &[Env], name: &str) -> Result<Env, String> {
@@ -55,23 +124,65 @@ fn var_name(env: &str) -> String {
         .collect()
 }
 
-/// The URL to connect with: `TUSKWRIGHT_<ENV>_URL`, else the saved one with
-/// `TUSKWRIGHT_<ENV>_PASSWORD` or `PGPASSWORD` put in when it has none.
-pub fn connect_url(e: &Env) -> Result<String, String> {
+/// Connects the dots for environment `e`: its URL, and what its provider says about it.
+/// `purpose`: `None` for the one the project gives.
+pub fn link(e: &Env, purpose: Option<Purpose>) -> Result<Link, String> {
+    let mut link = Link {
+        url: String::new(),
+        rules: SchemaRules::default(),
+        plugin: None,
+        max_workers: None,
+    };
     let v = var_name(&e.name);
-    if let Ok(url) = std::env::var(format!("TUSKWRIGHT_{v}_URL")) {
-        return Ok(url);
+    let given = std::env::var(format!("TUSKWRIGHT_{v}_URL")).ok();
+    if let Some(p) = &e.provider {
+        // Also with a URL given: without the rules, a deploy would drop what is the provider's.
+        let mut plugin = Plugin::open(p)?;
+        link.rules = plugin.rules(&e.provider_resource_id)?;
+        if given.is_none() {
+            let purpose = purpose.unwrap_or(e.connection_purpose);
+            let c = plugin.connect(
+                &e.provider_resource_id,
+                purpose,
+                password(&e.name).as_deref(),
+            );
+            let c = c.map_err(|why| format!("{}: {why}", e.name))?;
+            (link.url, link.max_workers) = (c.postgres_url, c.recommended_max_workers);
+        }
+        link.plugin = Some(plugin);
     }
+    if !e.schema_rules_override.is_empty() {
+        let mut all = serde_json::json!(link.rules);
+        for (k, v) in &e.schema_rules_override {
+            all[k] = v.clone();
+        }
+        let bad = |why| format!("{}: schema_rules_override: {why}", e.name);
+        link.rules = serde_json::from_value(all).map_err(bad)?;
+    }
+    if link.url.is_empty() {
+        link.url = match given {
+            Some(url) => url,
+            None => saved_url(e, &v)?,
+        };
+    }
+    Ok(link)
+}
+
+/// `TUSKWRIGHT_<ENV>_PASSWORD` or `PGPASSWORD`.
+pub fn password(env: &str) -> Option<String> {
+    let own = std::env::var(format!("TUSKWRIGHT_{}_PASSWORD", var_name(env)));
+    own.or_else(|_| std::env::var("PGPASSWORD")).ok()
+}
+
+/// The URL in the project, with the password put in when it has none.
+fn saved_url(e: &Env, v: &str) -> Result<String, String> {
     if e.url.trim().is_empty() {
         return Err(format!(
             "{} has no connection: set it in the app or with TUSKWRIGHT_{v}_URL",
             e.name
         ));
     }
-    let password = std::env::var(format!("TUSKWRIGHT_{v}_PASSWORD"))
-        .or_else(|_| std::env::var("PGPASSWORD"))
-        .ok();
-    Ok(with_password(&e.url, password.as_deref()))
+    Ok(with_password(&e.url, password(&e.name).as_deref()))
 }
 
 /// `postgres://user@host/db` with the password put in (percent-encoded), unless it has one.
@@ -88,8 +199,12 @@ fn with_password(url: &str, password: Option<&str>) -> String {
     if user.contains(':') {
         return url.to_owned();
     }
-    let enc: String = p
-        .bytes()
+    format!("{scheme}://{user}:{}@{host}", encode(p))
+}
+
+/// `s` percent-encoded, as in the user and password of a URL.
+pub fn encode(s: &str) -> String {
+    s.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
                 (b as char).to_string()
@@ -97,8 +212,7 @@ fn with_password(url: &str, password: Option<&str>) -> String {
                 format!("%{b:02X}")
             }
         })
-        .collect();
-    format!("{scheme}://{user}:{enc}@{host}")
+        .collect()
 }
 
 /// A URL with its password hidden, for records and messages.
@@ -227,14 +341,14 @@ pub fn summary(dir: &str, env: &str, head: Option<&str>) -> Result<String, Strin
 }
 
 /// Changes made in `env` by hand since its last snapshot, as `changed TABLE s.t` lines.
-pub fn drift(dir: &str, env: &str, url: &str) -> Result<Vec<String>, String> {
+pub fn drift(dir: &str, env: &str, l: &Link) -> Result<Vec<String>, String> {
     let Some(snap) = snapshots(dir, env)?.into_iter().next() else {
         return Err(format!(
             "{env} has no snapshot yet: deploy to it with Tuskwright first"
         ));
     };
     // The snapshot is A, the database B: "added" means added by hand.
-    Ok(crate::workspace::drift_nodes(dir, &snap, url)?
+    Ok(crate::workspace::drift_nodes(dir, &snap, &l.url, &l.rules)?
         .into_iter()
         .map(|n| {
             let name = n
@@ -278,10 +392,10 @@ pub fn record(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let shown = if e.url.is_empty() {
+    let shown = if e.url.is_empty() && e.provider.is_none() {
         mask(url)
     } else {
-        e.url.clone()
+        e.place()
     };
     let mut header = format!(
         "-- Deployed by Tuskwright\n-- Project: {project}\n-- Target: {} ({shown})\n-- At: {at}\n",
@@ -297,8 +411,12 @@ pub fn record(
             l.object
         ));
     }
-    let path =
-        crate::workspace::record_deployment(dir, &at, &e.name, &format!("{header}\n{body}"))?;
+    let path = crate::workspace::record_deployment(
+        dir,
+        &at,
+        &e.name,
+        &plugins::redact(&format!("{header}\n{body}")),
+    )?;
     crate::workspace::snapshot(dir, &format!("{}_{}", safe(&at), safe(&e.name)), url)?;
     Ok(path)
 }

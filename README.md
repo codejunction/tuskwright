@@ -344,6 +344,37 @@ jobs:
           git add .tuskwright && git commit -m "Deployed to staging" && git push
 ```
 
+### Hosted PostgreSQL (plugins)
+
+A plugin knows a provider's API: where a database is, what in it belongs to the provider, and how to
+branch it. Put `tuskwright-plugin-<provider>` in a folder of `TUSKWRIGHT_PLUGIN_PATH` or your PATH.
+There is one for [Neon](plugins/neon) so far (`cargo install --path plugins/neon`); to write another,
+see [`plugins/sdk`](plugins/sdk/src/lib.rs).
+
+```sh
+export NEON_API_KEY=...
+tuskwright plugin status                                   # is the key good?
+tuskwright plugin discover neon                            # your projects and branches
+tuskwright plugin discover neon --import-as staging --resource my-project/br-main-123 --project ./my-project
+tuskwright env deploy ./my-project staging                 # as with any environment
+tuskwright env drift ./my-project --all                    # every environment at once
+tuskwright env test-migrate ./my-project --target prod --sandbox staging --assert checks.sql
+```
+
+The project keeps the provider and the resource, never a password. In
+`.tuskwright/environments.json` such an environment can also have:
+
+- `"hooks": { "pre_deploy_backup": true, "pre_deploy": true, "post_deploy": true }`, for providers
+  that have them. Without its backup, a deployment does not start;
+- `"schema_rules_override": { "exclude_schemas": ["auth", "scratch_*"] }`, in place of the provider's
+  own list of schemas to leave alone.
+
+`test-migrate` tries the deployment on a copy of the target's schema, in a database that is dropped
+again: on a new branch if the sandbox's provider has them, else on the sandbox's server, which can
+be one on your computer. It reads the target and changes nothing there.
+
+The app shows these environments and keeps their settings; deploy to them from the command line.
+
 ### Assistant (Claude Code and Devin)
 
 **Assistant** in a project's header opens a chat with Claude Code or Devin, run from the

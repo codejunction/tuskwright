@@ -14,6 +14,19 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test -- --nocapture
+  plugins:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: plugins/neon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check && cargo fmt --check --manifest-path ../sdk/Cargo.toml
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
   ui:
     runs-on: ubuntu-latest
     defaults:

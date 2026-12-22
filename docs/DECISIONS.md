@@ -107,6 +107,49 @@ Decision: The project workspace gets an activity bar: Project (files), Database,
 - New-object templates are placed by loading them and asking the project's folder rules (`structure.properties` included); child objects are appended to the table's file.
 Consequences: everything goes through `workspace::call`, so both shells get it with no shell changes. No DB-side migration table: it would show up as a difference on every compare.
 
+## ADR-032: `test-migrate` tries a deployment on a copy of the schema
+
+**Context.** The plugin specification asks for a migration to be tried on a branch at one provider
+before it goes to a database at another.
+
+**Decision.** `tuskwright env test-migrate` reads the target's schema, makes it again in a new
+database in the sandbox, runs the script there, checks that nothing is left to deploy, and runs the
+statements of `--assert`: none may fail or return false. The sandbox is any environment, or
+`<provider>:<resource>`; a provider with branches gets a new branch for it. The database and the
+branch go afterwards, however the test ends short of the program being killed.
+
+**Consequences.** Without a provider any local server will do. Rows, owners and privileges are not
+copied, so it says nothing about how long the script takes or whether existing rows break it. An
+object that needs one of the provider's own schemas (a foreign key to Supabase's `auth.users`)
+cannot be copied, and the test says so.
+
+## ADR-031: Provider plugins
+
+**Context.** The user's specification for hosted PostgreSQL ("Multi-Provider Plugin System"):
+programs named `tuskwright-plugin-<provider>` that know a provider's API, spoken to in JSON-RPC over
+standard input and output, for ten providers, on the command line, in the app and over MCP.
+
+**Decision.** The protocol is the specification's, in `plugins/sdk`, which plugins in Rust use too.
+`plugins.rs` finds, runs and calls them; `envs::link` turns an environment into a URL, rules and a
+plugin for every command and for MCP. Built so far: `plugin list|status|discover`, environments with
+a `provider`, schema rules and their overrides, backup and deploy hooks, `env drift --all`,
+`env test-migrate` (ADR-032), and the plugin for Neon. Where the specification leaves room or
+does not work out:
+- **Neon's resources** are `<project>/<branch>`: its API takes no branch without the project.
+- **Rules are applied to both sides** of every comparison, before it: what they name is not shown,
+  not dropped and no drift. `TUSKWRIGHT_<ENV>_URL` replaces the connection and not the rules.
+- **Programs** are taken from absolute folders only, and the name from a project's file has to be a
+  plain word, so a cloned project cannot bring its own. They do not see `TUSKWRIGHT_*` or
+  `PGPASSWORD`. A plugin is still a program with the user's rights: install ones you trust.
+- **Credentials** come from the environment. There is no `plugin login` yet: it needs the systems'
+  keychains, not a file with its key beside it.
+- **Secrets** a plugin was given or gave are blanked out of errors, deployment records and the
+  agent log (`plugins::redact`).
+
+**Consequences.** Open: the other nine providers, `sync-data`, `portability-check`, `plugin login`,
+the app (it shows such environments and keeps their settings) and the MCP tools for plugins. The Neon
+plugin is tested against a stand-in for its API, not the API itself.
+
 ## ADR-030: A project with an ignore list is not deployed unasked
 
 **Context.** pgCodeKeeper leaves what `.pgcodekeeperignore` names out of its comparisons (ADR-007

@@ -638,6 +638,8 @@
               </button>
               {#if isUrl(e.url)}
                 <span class="env-url" title={mask(e.url)}>{mask(e.url)}</span>
+              {:else if e.provider}
+                <span class="env-url" title="Deploy to it with `tuskwright env`: the app does not use plugins yet">{e.provider}: {e.provider_resource_id} · command line only</span>
               {:else}
                 <button class="link env-set" onclick={() => manage()}>Set its connection</button>
               {/if}

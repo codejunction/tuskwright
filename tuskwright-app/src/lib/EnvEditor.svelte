@@ -14,7 +14,11 @@
     <li>
       <span class="n">{i + 1}</span>
       <input class="name" bind:value={e.name} placeholder="name" spellcheck="false" aria-label="Environment {i + 1} name" />
+      {#if e.provider}
+        <span class="url at" title="Set in .tuskwright/environments.json">{e.provider}: {e.provider_resource_id}</span>
+      {:else}
       <input class="url" bind:value={e.url} placeholder="postgres://user@host/db (later)" spellcheck="false" aria-label="{e.name || `Environment ${i + 1}`} connection" />
+      {/if}
       <button class="btn ghost icon" title="Move up" aria-label="Move {e.name} up" disabled={i === 0} onclick={() => up(i)}>↑</button>
       <button class="btn ghost icon" title="Remove" aria-label="Remove {e.name}" onclick={() => envs.splice(i, 1)}>×</button>
     </li>
@@ -28,6 +32,7 @@
   li { display: grid; grid-template-columns: 18px 110px minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
   .n { color: var(--faint); font-size: 12px; text-align: right; }
   input { min-width: 0; height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); }
+  .at { align-self: center; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .url { font: 12px var(--mono); }
   .hint { font-size: 12px; }
   .link { border: 0; background: none; color: var(--accent); font-size: 12.5px; padding: 0; justify-self: start; }

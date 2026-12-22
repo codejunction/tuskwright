@@ -84,6 +84,18 @@ pub fn check(sql: &str, allowed: &[Danger]) -> Result<Vec<Danger>, String> {
     Ok(found)
 }
 
+/// The tables, views, functions and so on that `script` names as it changes them.
+pub fn objects(script: &str) -> Vec<String> {
+    let Ok(parsed) = pg_query::parse(script, 0) else {
+        return Vec::new();
+    };
+    let mut all = parsed.ddl_tables();
+    all.extend(parsed.ddl_functions());
+    all.sort();
+    all.dedup();
+    all
+}
+
 /// Why `script`, made for the project (or other source) `project`, does not run: what `allow` does
 /// not name.
 pub fn refuse(script: &str, project: &str, allow: &[Danger]) -> Result<(), String> {

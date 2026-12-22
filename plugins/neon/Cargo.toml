@@ -1,0 +1,14 @@
+[package]
+name = "tuskwright-plugin-neon"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Neon for Tuskwright: databases, connections and branches through the Neon API"
+
+[dependencies]
+serde_json = "1"
+tuskwright-plugin-sdk = { path = "../sdk", version = "0.1" }
+ureq = { version = "3", features = ["json"] }
+
+[lints.rust]
+unsafe_code = "forbid"

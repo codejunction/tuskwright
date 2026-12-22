@@ -362,7 +362,7 @@ pub fn snapshot(dir: &str, name: &str, url: &str) -> Result<String, String> {
 
 /// Differences between a snapshot and database `url`: the changes made since it was taken.
 pub fn drift(dir: &str, snapshot: &str, url: &str) -> Result<usize, String> {
-    drift_nodes(dir, snapshot, url).map(|n| n.len())
+    drift_nodes(dir, snapshot, url, &Default::default()).map(|n| n.len())
 }
 
 /// The differences between a snapshot and database `url`: objects whose own SQL differs (a
@@ -371,12 +371,15 @@ pub fn drift_nodes(
     dir: &str,
     snapshot: &str,
     url: &str,
+    rules: &crate::plugins::sdk::SchemaRules,
 ) -> Result<Vec<crate::session::Node>, String> {
     let file = inside(Path::new(dir), snapshot)?
         .to_string_lossy()
         .into_owned();
     let opts = crate::session::Options::default();
-    let (a, b) = crate::session::load(&file, url, &opts)?;
+    let (mut a, mut b) = crate::session::load(&file, url, &opts)?;
+    crate::plugins::apply(rules, &mut a);
+    crate::plugins::apply(rules, &mut b);
     let s = crate::session::Session::new(file, a, url.to_owned(), b, &opts);
     Ok(s.nodes()
         .into_iter()

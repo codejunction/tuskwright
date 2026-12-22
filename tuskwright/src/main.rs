@@ -3,6 +3,7 @@
 use clap::{Args, Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use tuskwright::plugins::{self, Plugin, sdk};
 use tuskwright::{Settings, danger, datamove, envs, live, project};
 
 #[derive(Parser)]
@@ -93,6 +94,13 @@ enum Cmd {
         #[command(subcommand)]
         cmd: EnvCmd,
     },
+    /// Provider plugins (`tuskwright-plugin-<provider>`): which there are, and what they reach.
+    ///
+    /// Credentials: the variable each plugin names, or TUSKWRIGHT_PLUGIN_<PROVIDER>_<KEY>.
+    Plugin {
+        #[command(subcommand)]
+        cmd: PluginCmd,
+    },
     /// Write schema docs as Markdown, with a Mermaid ER diagram: tables, columns, keys,
     /// views, functions and their comments.
     Docs {
@@ -115,6 +123,27 @@ enum Cmd {
         /// No file changes: the agent only reads, compares and queries.
         #[arg(long)]
         read_only: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum PluginCmd {
+    /// The plugins installed, and what each can do.
+    List,
+    /// Checks a plugin's credentials with its provider (default: every plugin's).
+    Status { provider: Option<String> },
+    /// The databases a provider has for you; `--import-as` makes one an environment.
+    Discover {
+        provider: String,
+        /// The new environment's name. It goes last, after what is there.
+        #[arg(long, value_name = "ENV", requires = "resource")]
+        import_as: Option<String>,
+        /// Which database to import, as listed.
+        #[arg(long)]
+        resource: Option<String>,
+        /// The project to import it into.
+        #[arg(long, default_value = ".")]
+        project: String,
     },
 }
 
@@ -155,7 +184,28 @@ enum EnvCmd {
     },
     /// Compare an environment with the snapshot of its last deployment; exits 1 when it was
     /// changed outside Tuskwright.
-    Drift { project: String, env: String },
+    Drift {
+        project: String,
+        #[arg(required_unless_present = "all")]
+        env: Option<String>,
+        /// Every environment that has been deployed to.
+        #[arg(long, conflicts_with = "env")]
+        all: bool,
+    },
+    /// Try a deployment on a copy of the target's schema, in a sandbox: another environment, or
+    /// PROVIDER:RESOURCE. The copy is a new database there, on a new branch if the provider has
+    /// branches; both go afterwards. A password for PROVIDER:RESOURCE: TUSKWRIGHT_SANDBOX_PASSWORD.
+    TestMigrate {
+        project: String,
+        /// The environment the deployment is for. It is only read.
+        #[arg(long)]
+        target: String,
+        #[arg(long)]
+        sandbox: String,
+        /// SQL to run afterwards: no statement may fail or return false.
+        #[arg(long, value_name = "FILE")]
+        assert: Option<PathBuf>,
+    },
     /// Return an environment to its schema from before a deployment (default: its latest);
     /// `--before now` undoes changes made by hand. Restores the schema, not rows.
     Rollback {
@@ -353,16 +403,25 @@ fn env_deploy(
     run: &RunOpts,
     d: Deploy,
 ) -> Result<ExitCode, String> {
-    let url = envs::connect_url(e)?;
+    let mut l = envs::link(e, None)?;
+    let url = l.url.clone();
     s.defer_post_data = d.data.is_some() && d.wanted.is_some();
-    let target = live::load(&url, &s).map_err(|e| e.to_string())?;
-    let script = match d.wanted {
+    let mut target = live::load(&url, &s).map_err(|e| e.to_string())?;
+    plugins::apply(&l.rules, &mut target);
+    let wanted = d.wanted.map(|w| {
+        let mut w = w.clone();
+        plugins::apply(&l.rules, &mut w);
+        w
+    });
+    let script = match &wanted {
         Some(w) => tuskwright::diff_dbs(&target, w, &s),
         None => String::new(),
     };
     let plan = match &d.data {
         Some((from, o)) => {
-            let p = datamove::plan(from, &url, d.wanted.unwrap_or(&target), o)?;
+            let mut o = o.clone();
+            o.workers = o.workers.min(l.max_workers.unwrap_or(o.workers)).max(1);
+            let p = datamove::plan(from, &url, wanted.as_ref().unwrap_or(&target), &o)?;
             print_plan(&p);
             Some(p)
         }
@@ -385,6 +444,7 @@ fn env_deploy(
         eprintln!("dry run: nothing changed");
         return Ok(ExitCode::SUCCESS);
     }
+    before_deploy(e, &mut l)?;
     envs::ensure_baseline(dir, &e.name, &url)?;
     let mut body = format!("{}{script}", d.note);
     let mut result = Ok(ExitCode::SUCCESS);
@@ -408,9 +468,210 @@ fn env_deploy(
         },
     }
     let path = envs::record(dir, e, &url, &body, &script, d.commit)?;
+    if e.hooks.post_deploy
+        && let Some(p) = &mut l.plugin
+    {
+        let changed = danger::objects(&script);
+        // The deployment stands whatever comes of this.
+        match p.hook("deploy.post_hook", &deployment(e, &url, changed)) {
+            Ok(said) => said.iter().for_each(|m| eprintln!("{}: {m}", e.name)),
+            Err(why) => eprintln!("warning: after the deployment: {why}"),
+        }
+    }
     let part = if result.is_err() { " in part" } else { "" };
     eprintln!("deployed{part} to {}; recorded {path}", e.name);
     result
+}
+
+fn deployment(e: &envs::Env, url: &str, applied_objects: Vec<String>) -> sdk::Deployment {
+    sdk::Deployment {
+        resource_id: e.provider_resource_id.clone(),
+        postgres_url: url.to_owned(),
+        applied_objects,
+    }
+}
+
+/// The provider's backup and check; nothing is deployed when one fails.
+fn before_deploy(e: &envs::Env, l: &mut envs::Link) -> Result<(), String> {
+    let h = &e.hooks;
+    if !(h.pre_deploy_backup || h.pre_deploy || h.post_deploy) {
+        return Ok(());
+    }
+    let Some(p) = &mut l.plugin else {
+        return Err(format!("{} has hooks and no provider to run them", e.name));
+    };
+    if h.pre_deploy_backup {
+        eprintln!("{}: backing up", e.name);
+        let b = p.backup(
+            &e.provider_resource_id,
+            &format!("tuskwright-{}", envs::stamp()),
+        );
+        let b = b.map_err(|why| format!("not deployed, for want of a backup: {why}"))?;
+        eprintln!("{}: backup {} ({})", e.name, b.backup_id, b.status);
+    }
+    if h.pre_deploy {
+        let said = p.hook("deploy.pre_hook", &deployment(e, &l.url, vec![]));
+        for m in said.map_err(|why| format!("not deployed: {why}"))? {
+            eprintln!("{}: {m}", e.name);
+        }
+    }
+    Ok(())
+}
+
+/// Deletes the branch a test made, however it ends.
+struct Branch<'a> {
+    plugin: &'a mut Plugin,
+    resource: String,
+}
+
+impl Drop for Branch<'_> {
+    fn drop(&mut self) {
+        if let Err(e) = self.plugin.delete_branch(&self.resource) {
+            eprintln!("warning: branch {} is left to delete: {e}", self.resource);
+        }
+    }
+}
+
+fn test_migrate(
+    dir: &str,
+    target: &str,
+    sandbox: &str,
+    asserts: Option<&Path>,
+) -> Result<ExitCode, String> {
+    let asserts = asserts
+        .map(|p| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display())))
+        .transpose()?;
+    let all = envs::load(dir)?;
+    let e = envs::find(&all, target)?;
+    if e.name == sandbox {
+        return Err("the sandbox has to be another environment than the target".into());
+    }
+    let l = envs::link(&e, Some(sdk::Purpose::Dump))?;
+    // Roles are the server's, and the sandbox is another one.
+    let mut s = Settings::default();
+    s.ignore_privileges = true;
+    let mut now = live::load(&l.url, &s).map_err(|e| e.to_string())?;
+    let mut wanted = tuskwright::load_source(dir, &s).map_err(|e| e.to_string())?;
+    plugins::apply(&l.rules, &mut now);
+    plugins::apply(&l.rules, &mut wanted);
+    let verify = |url: &str| {
+        tuskwright::verify::verify(&now, &wanted, &l.rules, &s, url, asserts.as_deref())
+    };
+    let place = match (
+        all.iter().find(|x| x.name == sandbox),
+        sandbox.split_once(':'),
+    ) {
+        (Some(x), _) => x
+            .provider
+            .clone()
+            .map(|p| (p, x.provider_resource_id.clone())),
+        (None, Some((p, r))) => Some((p.to_owned(), r.to_owned())),
+        (None, None) => return Err(envs::find(&all, sandbox).err().unwrap_or_default()),
+    };
+    let password_of = if sandbox.contains(':') {
+        "sandbox"
+    } else {
+        sandbox
+    };
+    let said = match place {
+        None => verify(&envs::link(&envs::find(&all, sandbox)?, None)?.url)?,
+        Some((provider, source)) => {
+            let mut plugin = Plugin::open(&provider)?;
+            if !plugin.can(sdk::capability::BRANCHES) {
+                return Err(format!("{provider} has no branches to test on"));
+            }
+            let name = format!("tw-test-{}", envs::stamp().replace(':', "").to_lowercase());
+            eprintln!("sandbox: branch {name} of {source}");
+            let b = plugin.create_branch(&source, &name)?;
+            let branch = Branch {
+                plugin: &mut plugin,
+                resource: b.resource_id,
+            };
+            let to = {
+                let password = envs::password(password_of);
+                let p = password.as_deref();
+                branch
+                    .plugin
+                    .connect(&branch.resource, sdk::Purpose::Ddl, p)?
+            };
+            verify(&to.postgres_url)?
+        }
+    };
+    println!("{target}: {said}");
+    Ok(ExitCode::SUCCESS)
+}
+
+fn plugin_cmd(cmd: PluginCmd) -> Result<ExitCode, String> {
+    match cmd {
+        PluginCmd::List => {
+            let all = plugins::installed();
+            if all.is_empty() {
+                eprintln!("no plugins installed");
+            }
+            for (name, path) in all {
+                match Plugin::start(&path) {
+                    Ok(p) => {
+                        let m = &p.manifest;
+                        println!(
+                            "{name}  {} {}  {}",
+                            m.display_name,
+                            m.version,
+                            path.display()
+                        );
+                        println!("  {}", m.capabilities.join(", "));
+                    }
+                    Err(e) => println!("{name}  {}\n  does not work: {e}", path.display()),
+                }
+            }
+        }
+        PluginCmd::Status { provider } => {
+            let names = match provider {
+                Some(p) => vec![p],
+                None => plugins::installed().into_keys().collect(),
+            };
+            let mut good = true;
+            for n in names {
+                match Plugin::open(&n).and_then(|mut p| p.account()) {
+                    Ok(a) if a.valid => println!("{n}  {}", a.account_label.unwrap_or_default()),
+                    r => {
+                        good = false;
+                        let why = r.err().unwrap_or("the credentials are not valid".into());
+                        println!("{n}  {why}");
+                    }
+                }
+            }
+            if !good {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        PluginCmd::Discover {
+            provider,
+            import_as,
+            resource,
+            project: dir,
+        } => {
+            let found = Plugin::open(&provider)?.instances()?;
+            if let (Some(name), Some(r)) = (import_as, resource) {
+                if !found.iter().any(|i| i.resource_id == r) {
+                    return Err(format!("{provider} has no {r} for you"));
+                }
+                envs::add_provider(&dir, &name, &provider, &r)?;
+                eprintln!("{name} is {provider}: {r}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            for i in found {
+                let more = [
+                    i.region,
+                    i.pg_version.map(|v| format!("PostgreSQL {v}")),
+                    i.status,
+                ];
+                let more: Vec<String> = more.into_iter().flatten().collect();
+                let branch = if i.is_branch { "  " } else { "" };
+                println!("{branch}{}  {}  {}", i.resource_id, i.name, more.join(", "));
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn env_cmd(cmd: EnvCmd) -> Result<ExitCode, String> {
@@ -418,10 +679,10 @@ fn env_cmd(cmd: EnvCmd) -> Result<ExitCode, String> {
         EnvCmd::List { project: dir } => {
             let head = tuskwright::git::head(&dir).map(|(h, _)| h);
             for e in envs::load(&dir)? {
-                let url = if e.url.is_empty() {
+                let url = if e.url.is_empty() && e.provider.is_none() {
                     "(no connection)".to_owned()
                 } else {
-                    e.url.clone()
+                    e.place()
                 };
                 println!("{}  {url}", e.name);
                 println!("  {}", envs::summary(&dir, &e.name, head.as_deref())?);
@@ -459,7 +720,7 @@ fn env_cmd(cmd: EnvCmd) -> Result<ExitCode, String> {
             let all = envs::load(&dir)?;
             let (f, t) = (envs::find(&all, &from)?, envs::find(&all, &to)?);
             let s = opts.settings();
-            let from_url = envs::connect_url(&f)?;
+            let from_url = envs::link(&f, None)?.url;
             let rows = (data || data_only).then(|| {
                 let o = datamove::DataOptions {
                     workers,
@@ -467,8 +728,11 @@ fn env_cmd(cmd: EnvCmd) -> Result<ExitCode, String> {
                     as_is: data_only,
                     ..Default::default()
                 };
-                (from_url.clone(), o)
+                // From a read replica, when the provider has one.
+                let rows = envs::link(&f, Some(sdk::Purpose::BulkRead))?.url;
+                Ok::<_, String>((rows, o))
             });
+            let rows = rows.transpose()?;
             let wanted = if data_only {
                 None
             } else {
@@ -482,23 +746,29 @@ fn env_cmd(cmd: EnvCmd) -> Result<ExitCode, String> {
             };
             env_deploy(&dir, &t, s, &run, d)
         }
-        EnvCmd::Drift { project: dir, env } => {
-            let e = envs::find(&envs::load(&dir)?, &env)?;
-            let changes = envs::drift(&dir, &e.name, &envs::connect_url(&e)?)?;
+        EnvCmd::Drift {
+            project: dir, env, ..
+        } => {
+            let all = envs::load(&dir)?;
+            let Some(env) = env else {
+                return drift_all(&dir, &all);
+            };
+            let e = envs::find(&all, &env)?;
+            let changes = envs::drift(&dir, &e.name, &envs::link(&e, None)?)?;
             if changes.is_empty() {
                 println!("{env} matches its last deployment");
                 return Ok(ExitCode::SUCCESS);
             }
-            println!(
-                "{env} has {} change(s) made outside Tuskwright since its last deployment:",
-                changes.len()
-            );
-            for c in changes {
-                println!("  {c}");
-            }
+            print_drift(&env, &changes);
             eprintln!("undo them: tuskwright env rollback {dir} {env} --before now");
             Ok(ExitCode::FAILURE)
         }
+        EnvCmd::TestMigrate {
+            project: dir,
+            target,
+            sandbox,
+            assert,
+        } => test_migrate(&dir, &target, &sandbox, assert.as_deref()),
         EnvCmd::Rollback {
             project: dir,
             env,
@@ -543,6 +813,43 @@ fn env_cmd(cmd: EnvCmd) -> Result<ExitCode, String> {
             env_deploy(&dir, &e, Settings::default(), &run, d)
         }
     }
+}
+
+fn print_drift(env: &str, changes: &[String]) {
+    println!(
+        "{env} has {} change(s) made outside Tuskwright since its last deployment:",
+        changes.len()
+    );
+    for c in changes {
+        println!("  {c}");
+    }
+}
+
+/// One that cannot be reached does not keep the others from being checked, and is no match.
+fn drift_all(dir: &str, all: &[envs::Env]) -> Result<ExitCode, String> {
+    let mut good = true;
+    for e in all {
+        if envs::snapshots(dir, &e.name)?.is_empty() {
+            println!("{} has nothing to compare with yet", e.name);
+            continue;
+        }
+        match envs::link(e, None).and_then(|l| envs::drift(dir, &e.name, &l)) {
+            Ok(c) if c.is_empty() => println!("{} matches its last deployment", e.name),
+            Ok(c) => {
+                good = false;
+                print_drift(&e.name, &c);
+            }
+            Err(why) => {
+                good = false;
+                println!("{} could not be checked: {}", e.name, plugins::redact(&why));
+            }
+        }
+    }
+    Ok(if good {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 fn allowed(names: &[String]) -> Result<Vec<danger::Danger>, String> {
@@ -658,6 +965,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             }
         }
         Cmd::Env { cmd } => return env_cmd(cmd),
+        Cmd::Plugin { cmd } => return plugin_cmd(cmd),
         Cmd::Mcp {
             project: dir,
             envs,
@@ -694,7 +1002,7 @@ fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("error: {e}");
+            eprintln!("error: {}", plugins::redact(&e));
             ExitCode::from(2)
         }
     }

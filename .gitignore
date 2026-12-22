@@ -1,4 +1,5 @@
 target/
+plugins/sdk/Cargo.lock
 node_modules/
 tuskwright-app/build/
 tuskwright-app/.svelte-kit/

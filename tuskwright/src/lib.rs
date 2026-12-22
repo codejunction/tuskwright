@@ -22,6 +22,7 @@ pub mod pgtools;
 #[path = "../../utils-rs/src/port.rs"]
 #[allow(dead_code, clippy::all)]
 pub mod pgutils;
+pub mod plugins;
 pub mod project;
 pub mod resolver;
 pub mod script;
@@ -30,8 +31,10 @@ pub mod server;
 pub mod session;
 pub mod settings;
 pub mod terminal;
+pub mod verify;
 pub mod workspace;
 
+pub use model::Db;
 pub use settings::{PgVersion, Settings};
 
 #[derive(Debug)]
