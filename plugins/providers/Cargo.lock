@@ -634,20 +634,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "tuskwright-plugin-neon"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "tuskwright-plugin-sdk",
- "ureq",
-]
-
-[[package]]
 name = "tuskwright-plugin-sdk"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "tuskwright-providers"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tuskwright-plugin-sdk",
+ "ureq",
 ]
 
 [[package]]

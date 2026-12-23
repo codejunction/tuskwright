@@ -113,8 +113,10 @@ pub struct SchemaRules {
     /// When not empty, only these.
     pub include_schemas: Vec<String>,
     pub exclude_schemas: Vec<String>,
+    /// Tables, by name in any schema.
+    pub exclude_tables: Vec<String>,
     pub exclude_extensions: Vec<String>,
-    /// Roles whose privileges are left out.
+    /// Roles whose privileges are left out, and which are not shown as owners.
     pub exclude_roles: Vec<String>,
     pub ignore_owners: bool,
     pub ignore_privileges: bool,

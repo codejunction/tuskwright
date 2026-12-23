@@ -107,6 +107,34 @@ Decision: The project workspace gets an activity bar: Project (files), Database,
 - New-object templates are placed by loading them and asking the project's folder rules (`structure.properties` included); child objects are appended to the table's file.
 Consequences: everything goes through `workspace::call`, so both shells get it with no shell changes. No DB-side migration table: it would show up as a difference on every compare.
 
+## ADR-033: The ten providers
+
+**Context.** The specification behind ADR-031 names ten providers; the user asked for all of them.
+
+**Decision.** `plugins/providers` has one program for each and one library under them: requests, waiting,
+URLs, and the rule that only a branch named `tw-test-…` is ever deleted, which each plugin checks
+against the provider's own answer. Replies in the tests are shaped as the provider's API description or
+client library has them. A manifest names only what the provider can do. Where the specification
+does not work out:
+- **Amazon and Google** go through their own programs, `aws` and `gcloud`: they know profiles, single
+  sign-on, roles and refreshes, which a plugin would have to repeat. Names from a project's file are
+  checked before they become arguments.
+- **PlanetScale** makes roles for an hour to read with. Deploying as one would leave tables owned by
+  a role that ends, so that goes as `postgres`, whose password the user gives.
+- **Prisma** shows a password only for a new connection. Each use makes one, and removes ours from
+  more than a day before.
+- **Supabase** is reached through its pooler by session (5432) for everything: the direct address is
+  IPv6 only unless paid for, and the pooler by transaction breaks `pg_dump`.
+- **Railway's** redeploy hook is left out: nothing says which of the user's services to restart.
+- **RDS instances** and **AlloyDB** have no quick copy, so no branches. DigitalOcean's, Aiven's,
+  Aurora's and Cloud SQL's are servers; they get the original's network and firewall rules.
+- **On-demand backups** do not exist at Neon, Supabase, Prisma, DigitalOcean and Aiven.
+- **Rules** gained `exclude_tables` (for `_prisma_migrations`), and `exclude_roles` counts for owners
+  too: `doadmin` or `avnadmin` as an owner says nothing about the project.
+
+**Consequences.** None has been run against the real service, for want of accounts: a first
+`plugin status` and `plugin discover` with a real key, and a `--dry-run`, come before relying on one.
+
 ## ADR-032: `test-migrate` tries a deployment on a copy of the schema
 
 **Context.** The plugin specification asks for a migration to be tried on a branch at one provider
@@ -146,9 +174,9 @@ does not work out:
 - **Secrets** a plugin was given or gave are blanked out of errors, deployment records and the
   agent log (`plugins::redact`).
 
-**Consequences.** Open: the other nine providers, `sync-data`, `portability-check`, `plugin login`,
-the app (it shows such environments and keeps their settings) and the MCP tools for plugins. The Neon
-plugin is tested against a stand-in for its API, not the API itself.
+**Consequences.** The other nine providers are ADR-033. Open: `sync-data`, `portability-check`,
+`plugin login`, the app (it shows such environments and keeps their settings) and the MCP tools for
+plugins.
 
 ## ADR-030: A project with an ignore list is not deployed unasked
 

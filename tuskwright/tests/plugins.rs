@@ -146,6 +146,10 @@ fn imports_an_instance_as_an_environment() {
     assert!(import("prod", "shop").2);
     assert!(import("prod", "shop").1.contains("already"));
     assert!(import("other", "nothing").1.contains("no nothing"));
+    assert!(import("other", "shopping").1.contains("no shopping"));
+    // One database of what is listed: plugins list servers.
+    let (_, said, ok) = import("shop-app", "shop/app");
+    assert!(ok, "{said}");
     let (out, _, ok) = p.run(&["env", "list", p.dir()], &[]);
     assert!(
         ok && out.contains("prod  fake: shop") && out.contains("dev  postgres://a@h/d"),

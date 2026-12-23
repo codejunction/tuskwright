@@ -210,7 +210,7 @@ impl Plugin {
                 }
             }
             let hint = match e.code {
-                sdk::Error::AUTH_REQUIRED => format!(" ({})", self.how_to_sign_in()),
+                sdk::Error::AUTH_REQUIRED => self.how_to_sign_in(),
                 _ => String::new(),
             };
             return Err(self.failed(method, &format!("{}{hint}", e.message)));
@@ -285,10 +285,20 @@ impl Plugin {
         std::iter::once(own).chain(field.env_var.clone()).collect()
     }
 
+    /// ` (set …)`: what the plugin needs, else what secrets it takes. One that works through the
+    /// provider's own program has neither, and says itself what to do.
     fn how_to_sign_in(&self) -> String {
-        let fields = self.manifest.auth_schema.iter().filter(|f| f.required);
-        let names: Vec<String> = fields.filter_map(|f| self.variables(f).pop()).collect();
-        format!("set {}", names.join(" and "))
+        let names = |wanted: fn(&sdk::AuthField) -> bool| {
+            let fields = self.manifest.auth_schema.iter().filter(|f| wanted(f));
+            fields
+                .filter_map(|f| self.variables(f).pop())
+                .collect::<Vec<_>>()
+        };
+        match (names(|f| f.required), names(|f| f.kind == "secret")) {
+            (all, _) if !all.is_empty() => format!(" (set {})", all.join(" and ")),
+            (_, any) if !any.is_empty() => format!(" (set {})", any.join(" or ")),
+            _ => String::new(),
+        }
     }
 
     /// The credentials in the environment, or which are missing.
@@ -357,7 +367,9 @@ impl Plugin {
         if c.requires_db_password || c.postgres_url.contains(sdk::PASSWORD_PLACEHOLDER) {
             let Some(p) = password else {
                 return Err(format!(
-                    "{} does not give out the password of {resource}",
+                    "{} does not give out the password of {resource}: set \
+                     TUSKWRIGHT_<ENV>_PASSWORD, or TUSKWRIGHT_SANDBOX_PASSWORD for a sandbox \
+                     named by its provider",
                     self.manifest.display_name
                 ));
             };
@@ -462,16 +474,23 @@ pub fn apply(rules: &SchemaRules, db: &mut Db) {
             if db.default_schema == Some(id) {
                 db.default_schema = None;
             }
+            continue;
+        }
+        for table in db.obj(id).children.clone() {
+            let o = db.obj(table);
+            if o.kind == Kind::Table && matches(&rules.exclude_tables, &o.name) {
+                db.remove_child(id, table);
+            }
         }
     }
+    let of = |role: &str| matches(&rules.exclude_roles, role.trim_matches('"'));
     for o in &mut db.objs {
-        if rules.ignore_owners {
+        if rules.ignore_owners || o.owner.as_deref().is_some_and(of) {
             o.owner = None;
         }
         if rules.ignore_privileges {
             o.privileges.clear();
         }
-        let of = |role: &str| matches(&rules.exclude_roles, role.trim_matches('"'));
         o.privileges.retain(|p| !of(&p.role));
     }
 }
@@ -509,6 +528,25 @@ mod tests {
         for s in ["SCHEMA internals", "TABLE public.t", "TO app"] {
             assert!(some.contains(s), "{s}: {some}");
         }
+        // A provider's role as the owner says nothing about the project; another does.
+        let sql = "CREATE TABLE public.t (id integer); ALTER TABLE public.t OWNER TO avnadmin;
+            CREATE TABLE public.mine (id integer); ALTER TABLE public.mine OWNER TO app;
+            CREATE TABLE public._prisma_migrations (id integer);";
+        let mut db = crate::loader::load(sql, &Default::default()).unwrap();
+        let rules = SchemaRules {
+            exclude_roles: names(&["avnadmin"]),
+            exclude_tables: names(&["_prisma_*"]),
+            ..Default::default()
+        };
+        apply(&rules, &mut db);
+        let some_owners = crate::diff_dbs(&Db::new(), &db, &Default::default());
+        assert!(
+            some_owners.contains("OWNER TO app")
+                && some_owners.contains("CREATE TABLE public.t")
+                && !some_owners.contains("avnadmin")
+                && !some_owners.contains("_prisma_migrations"),
+            "{some_owners}"
+        );
         let only = left(&SchemaRules {
             include_schemas: names(&["public"]),
             ignore_privileges: true,

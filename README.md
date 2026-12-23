@@ -346,10 +346,37 @@ jobs:
 
 ### Hosted PostgreSQL (plugins)
 
-A plugin knows a provider's API: where a database is, what in it belongs to the provider, and how to
-branch it. Put `tuskwright-plugin-<provider>` in a folder of `TUSKWRIGHT_PLUGIN_PATH` or your PATH.
-There is one for [Neon](plugins/neon) so far (`cargo install --path plugins/neon`); to write another,
-see [`plugins/sdk`](plugins/sdk/src/lib.rs).
+A plugin knows a provider: where a database is, what in it belongs to the provider, and how to
+branch it. There are ten, one program each:
+
+```sh
+cargo install --path plugins/providers                                   # all of them
+cargo install --path plugins/providers --bin tuskwright-plugin-neon      # or one
+```
+
+They have to be in your PATH, where Cargo puts them, or in a folder of `TUSKWRIGHT_PLUGIN_PATH`.
+
+| Provider | Name | Sign in with | Database password | Branches for `test-migrate` | Backups | A resource |
+|---|---|---|---|---|---|---|
+| Neon | `neon` | `NEON_API_KEY` | not needed | yes | | `<project>/<branch>[/<database>]` |
+| Supabase | `supabase` | `SUPABASE_ACCESS_TOKEN` | **needed** | preview branches | | `<project>[/<branch>]` |
+| Prisma Postgres | `prisma` | `PRISMA_TOKEN` | not needed | a copy | | `<database id>` |
+| PlanetScale | `planetscale` | `PLANETSCALE_TOKEN` (`<id>:<token>`) | **needed** to deploy | yes | yes | `<organization>/<database>/<branch>` |
+| Railway | `railway` | `RAILWAY_API_TOKEN`, or a project's `RAILWAY_TOKEN` | not needed | | of the volume | `<project>/<environment>/<service>` |
+| Render | `render` | `RENDER_API_KEY` | not needed | | an export | `<database id>[/<database>]` |
+| DigitalOcean | `digitalocean` | `DIGITALOCEAN_TOKEN` | not needed | a fork (1) | | `<cluster id>[/<database>]` |
+| Amazon RDS, Aurora | `aws-rds` | the `aws` program's sign-in | not with IAM sign-in (2) | an Aurora clone (1) | a snapshot | `<region>/db:<instance>` or `<region>/cluster:<cluster>`, `[/<database>]` |
+| Google Cloud SQL, AlloyDB | `gcp-sql` | the `gcloud` program's sign-in | not with IAM sign-in (2) | a Cloud SQL clone (1) | yes | `<project>/sql:<instance>` or `<project>/alloydb:<region>:<cluster>`, `[/<database>]` |
+| Aiven | `aiven` | `AIVEN_TOKEN` | not needed | a fork (1) | | `<project>/<service>[/<database>]` |
+
+(1) A server of its own: it takes minutes to start and is paid for until the test deletes it.<br>
+(2) IAM sign-in is used where the database has it on. The user it signs in as needs the rights to
+deploy; with `TUSKWRIGHT_PLUGIN_AWS_RDS_DB_USER` it is another. For a password instead, set
+`TUSKWRIGHT_PLUGIN_AWS_RDS_DB_AUTH=password` or `TUSKWRIGHT_PLUGIN_GCP_SQL_DB_USER=<user>`.
+
+A password goes in `TUSKWRIGHT_<ENV>_PASSWORD`, as with any environment. Your address has to be let
+in by the provider's firewall, and Railway's service needs its TCP proxy. To write another plugin, in
+any language, see [`plugins/sdk`](plugins/sdk/src/lib.rs).
 
 ```sh
 export NEON_API_KEY=...
@@ -365,12 +392,15 @@ The project keeps the provider and the resource, never a password. In
 `.tuskwright/environments.json` such an environment can also have:
 
 - `"hooks": { "pre_deploy_backup": true, "pre_deploy": true, "post_deploy": true }`, for providers
-  that have them. Without its backup, a deployment does not start;
+  that have them (Supabase's `post_deploy` has its API reload the schema). Without its backup, a
+  deployment does not start;
 - `"schema_rules_override": { "exclude_schemas": ["auth", "scratch_*"] }`, in place of the provider's
-  own list of schemas to leave alone.
+  own list of schemas to leave alone. Also `exclude_tables`, `exclude_extensions` and
+  `exclude_roles`.
 
 `test-migrate` tries the deployment on a copy of the target's schema, in a database that is dropped
-again: on a new branch if the sandbox's provider has them, else on the sandbox's server, which can
+again: on a new branch if the sandbox's provider has them (a password for one:
+`TUSKWRIGHT_SANDBOX_PASSWORD`), else on the sandbox's server, which can
 be one on your computer. It reads the target and changes nothing there.
 
 The app shows these environments and keeps their settings; deploy to them from the command line.

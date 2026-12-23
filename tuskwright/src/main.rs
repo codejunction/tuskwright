@@ -138,7 +138,7 @@ enum PluginCmd {
         /// The new environment's name. It goes last, after what is there.
         #[arg(long, value_name = "ENV", requires = "resource")]
         import_as: Option<String>,
-        /// Which database to import, as listed.
+        /// Which database to import, as listed; `/<database>` after it for another one there.
         #[arg(long)]
         resource: Option<String>,
         /// The project to import it into.
@@ -652,7 +652,12 @@ fn plugin_cmd(cmd: PluginCmd) -> Result<ExitCode, String> {
         } => {
             let found = Plugin::open(&provider)?.instances()?;
             if let (Some(name), Some(r)) = (import_as, resource) {
-                if !found.iter().any(|i| i.resource_id == r) {
+                // Or one database of a server that is listed.
+                let within = |id: &str| r.strip_prefix(id).is_some_and(|d| d.starts_with('/'));
+                if !found
+                    .iter()
+                    .any(|i| i.resource_id == r || within(&i.resource_id))
+                {
                     return Err(format!("{provider} has no {r} for you"));
                 }
                 envs::add_provider(&dir, &name, &provider, &r)?;

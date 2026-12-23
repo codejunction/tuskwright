@@ -1,9 +1,9 @@
 [package]
-name = "tuskwright-plugin-neon"
+name = "tuskwright-providers"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "Neon for Tuskwright: databases, connections and branches through the Neon API"
+description = "Tuskwright's plugins for hosted PostgreSQL: one program for each provider"
 
 [dependencies]
 serde_json = "1"
