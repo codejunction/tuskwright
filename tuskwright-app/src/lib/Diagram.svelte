@@ -13,7 +13,7 @@
 <script lang="ts">
   // The ER diagram (ADR-034): Svelte Flow for moving about, dagre (erd.ts) for the places. Tables
   // that were dragged stay where they were put, per project, until "Arrange".
-  import { Background, Controls, MiniMap, Panel, SvelteFlow, useSvelteFlow, type Edge, type Node } from '@xyflow/svelte';
+  import { Background, Controls, MiniMap, Panel, SvelteFlow, useSvelteFlow, useViewport, type Edge, type Node } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/base.css';
   import { setContext, tick, untrack } from 'svelte';
   import type { ColumnDoc, TableDoc } from './api';
@@ -70,8 +70,8 @@
     details: (t) => ondetails(t)
   });
 
-  // Below the search field.
-  const fit = { padding: { top: '60px', right: '24px', bottom: '24px', left: '24px' }, maxZoom: 1 } as const;
+  // Below the search field and above the legend.
+  const fit = { padding: { top: '60px', right: '24px', bottom: '48px', left: '24px' }, maxZoom: 1 } as const;
   function keep(moved: T[]) {
     const places = load<Record<string, [number, number]>>(PLACES, {});
     for (const n of moved) places[n.id] = [Math.round(n.position.x), Math.round(n.position.y)];
@@ -89,6 +89,17 @@
     await tick();
     flow.fitView({ ...fit, duration: 250 });
   }
+
+  // The overview is there when some of the diagram is not: else it would only cover tables.
+  const viewport = useViewport();
+  let width = $state(0), height = $state(0);
+  const allInView = $derived.by(() => {
+    const { x, y, zoom } = viewport.current;
+    return nodes.every((n) => {
+      const left = n.position.x * zoom + x, top = n.position.y * zoom + y;
+      return left >= 0 && top >= 0 && left + (n.width ?? 0) * zoom <= width && top + (n.height ?? 0) * zoom <= height;
+    });
+  });
 
   // ---- find a table
   let query = $state('');
@@ -113,7 +124,7 @@
   }
 </script>
 
-<div class="er">
+<div class="er" bind:clientWidth={width} bind:clientHeight={height}>
   <SvelteFlow
     bind:nodes
     bind:edges
@@ -132,7 +143,7 @@
   >
     <Background gap={22} size={1} />
     <Controls showLock={false} position="bottom-left" fitViewOptions={fit} />
-    <MiniMap pannable zoomable position="bottom-right" ariaLabel="Overview of the diagram" />
+    {#if !allInView}<MiniMap pannable zoomable position="bottom-right" ariaLabel="Overview of the diagram" />{/if}
     <Panel position="top-left">
       <div class="find">
         <input type="search" placeholder="Find a table…" aria-label="Find a table" bind:value={query} oninput={() => (at = 0)} onkeydown={keys} />

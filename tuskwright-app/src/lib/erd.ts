@@ -35,7 +35,9 @@ export function rowY(shown: ColumnDoc[], column: string | undefined): number {
 
 /** Wide enough for the name and the widest row, within reason. */
 function size(t: TableDoc, shown: ColumnDoc[]) {
-  const row = (c: ColumnDoc) => c.name.length * COL_CH + Math.min(24, shortType(c.type).length) * TYPE_CH + 64;
+  // The space around them, and "PK FK" at 9 px.
+  const marks = (c: ColumnDoc) => 46 + (c.pk || c.references ? 6 + (c.pk && c.references ? 5 : 2) * 5.4 : 0);
+  const row = (c: ColumnDoc) => c.name.length * COL_CH + Math.min(24, shortType(c.type).length) * TYPE_CH + marks(c);
   const w = Math.max(MIN_W, Math.min(NAME_MAX_W, t.name.length * NAME_CH + 24), ...shown.map((c) => Math.min(MAX_W, row(c))));
   return { w: Math.round(w), h: HEAD + ROW * shown.length + FOOT };
 }

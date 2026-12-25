@@ -36,10 +36,13 @@
 </div>
 
 <style>
-  .box { width: 100%; height: 100%; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 7px; overflow: hidden; transition: opacity 0.12s; }
+  .box { width: 100%; height: 100%; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 7px; overflow: hidden; }
   .box:hover { border-color: var(--accent); }
   .box.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow); }
-  .box.dim { opacity: 0.28; }
+  /* Not the box itself: lines behind it would show through. */
+  .box.dim { border-color: var(--border); }
+  .box.dim > * { opacity: 0.28; }
+  .head, .row { transition: opacity 0.12s; }
   .head { height: calc(var(--head) - 1px); padding: 0 10px; line-height: calc(var(--head) - 1px); background: var(--accent-soft); font: 600 12px/calc(var(--head) - 1px) var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row { display: flex; align-items: center; gap: 6px; height: var(--row); padding: 0 10px; font: 11.5px var(--mono); white-space: nowrap; }
   .name { overflow: hidden; text-overflow: ellipsis; }
