@@ -72,6 +72,13 @@
     active = id;
   }
 
+  /** The file of `schema.table`, as the ER diagram names it. */
+  function openTable(table: string) {
+    const f = files.find((f) => f.kind === 'TABLE' && `${f.schema}.${f.name}` === table);
+    if (f) openFile(f.path);
+    else fail(`${table} has no file of its own`);
+  }
+
   async function openHistory(path: string) {
     const id = 'h:' + path;
     if (!tabs.some((t) => t.id === id)) {
@@ -788,7 +795,7 @@
         {:else if current.type === 'commit'}
           <div class="editor"><div class="fill" use:sqlView={current.text}></div></div>
         {:else if current.type === 'docs'}
-          {#key current.id}<SchemaDocs {dir} title="{name} schema" onsaved={refresh} />{/key}
+          {#key current.id}<SchemaDocs {dir} title="{name} schema" onsaved={refresh} onopen={openTable} />{/key}
         {:else}
           {@const t = current}
           {#key t.id}

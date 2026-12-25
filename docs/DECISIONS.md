@@ -107,6 +107,28 @@ Decision: The project workspace gets an activity bar: Project (files), Database,
 - New-object templates are placed by loading them and asking the project's folder rules (`structure.properties` included); child objects are appended to the table's file.
 Consequences: everything goes through `workspace::call`, so both shells get it with no shell changes. No DB-side migration table: it would show up as a difference on every compare.
 
+## ADR-034: The ER diagram on Svelte Flow and dagre
+
+**Context.** The diagram of ADR-024 was a fixed picture: no zoom, no dragging, and one long column
+when many tables reference the same one. dbdiagram.io is not open source (only its language, DBML,
+is); ChartDB and drawDB are AGPL-3.0 and whole React applications.
+
+**Decision.** The Docs tab draws with Svelte Flow (`@xyflow/svelte`, MIT), and dagre
+(`@dagrejs/dagre`, MIT) places the tables. It still reads the project and never changes it.
+- `erd.ts` has the geometry and no Svelte, so `npm test` checks it: a table is right of those it
+  references, none overlap, the same tables give the same diagram.
+- dagre lays out each group of related tables by itself; the groups go on shelves. A rank that makes
+  a group higher than wide is folded into columns, in dagre's order.
+- A line runs between the rows of its columns, out of the sides that face each other, and behind the
+  tables: above them, a table with a hundred references hides everything next to it.
+- Tables that were dragged are remembered per project in the viewer's `localStorage`, not in the
+  project: a place in a picture is no change to the schema.
+- The details of each table have a view of their own, so scrolling there and zooming here do not
+  compete for the wheel.
+
+**Consequences.** About 270 kB more in the app before compression. The Mermaid diagram in `SCHEMA.md`
+is as before. Lines do not go around tables. ADR-028 to 033 are on other branches.
+
 ## ADR-027: The assistant chat: Claude Code and Devin in the app
 
 **Context.** The user asked for a chat panel in the app, with Claude Code as well as Devin.

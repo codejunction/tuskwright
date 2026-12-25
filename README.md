@@ -128,15 +128,17 @@ staging and prod, each with its own database. From there:
   - also pg_trgm, citext, hstore, ltree, uuid-ossp and pgcrypto.
 - A CodeMirror 6 editor with PostgreSQL syntax highlighting, undo, redo and revert to the saved
   file. Build lists each problem with its file, one click away.
-- **Docs** writes schema documentation from the project (see the picture below): an ER diagram of the tables and their
-  foreign keys, then every table, column, key, index, view and function with its comment. Save it
-  as `SCHEMA.md` in the project, or anywhere; the Markdown includes the diagram as Mermaid, which
-  GitHub and GitLab draw. Boxes widen for long names and show types by their short names
-  (`timestamptz`, `varchar`); anything still too long ends in "…" and shows in full on hover.
+- **Docs** shows the project as an ER diagram of its tables and their foreign keys (see the picture
+  below). Zoom, pan and drag tables; they stay where you put them until **Arrange**. Find a table by
+  part of its name. Click one to see only what it is related to, and to open its SQL or its details.
+  **Keys only** leaves out the other columns of a large schema.
+- **Details**, next to it, lists every table, column, key, index, view and function with its comment.
+  Save it as `SCHEMA.md` in the project, or anywhere; the Markdown includes the diagram as Mermaid,
+  which GitHub and GitLab draw.
 - A terminal in the project folder (`` Ctrl+` ``): PowerShell on Windows (PowerShell 7 when
   installed), your `$SHELL` elsewhere, or `TUSKWRIGHT_SHELL`.
 
-<img alt="Schema docs: an ER diagram of the tables and their foreign keys, then each table's columns" src="docs/screenshots/docs.png" width="100%">
+<img alt="Schema docs: an ER diagram with one table selected, the tables it is related to and the lines between them highlighted" src="docs/screenshots/docs.png" width="100%">
 
 ### Compare and publish
 
