@@ -6,6 +6,7 @@
 #   TUSKWRIGHT_INSTALL=DIR     install into DIR (default: where tuskwright already is, else ~/.local/bin)
 #   TUSKWRIGHT_PG_TOOLS=1|0    download the PostgreSQL client tools when pg_dump is missing, or not (default: ask)
 #   TUSKWRIGHT_FORCE=1         reinstall when that version is already installed
+#   TUSKWRIGHT_RELEASES=URL    download from URL/<version>/ instead of GitHub (a mirror)
 set -eu
 
 repo=codejunction/tuskwright
@@ -57,7 +58,7 @@ else
     echo "Installing tuskwright $want into $bin_dir"
   fi
   asset=tuskwright-$arch-$os.tar.gz
-  url=https://github.com/$repo/releases/download/$tag/$asset
+  url=${TUSKWRIGHT_RELEASES:-https://github.com/$repo/releases/download}/$tag/$asset
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   curl -fsSL "$url" -o "$tmp/$asset" || {
@@ -84,6 +85,19 @@ else
   echo "Installed $("$tw" --version 2>/dev/null || echo tuskwright) to $tw"
 fi
 
+# `tw`, the short name: a link next to it, unless that is another program's name.
+short=$bin_dir/tw
+serve="'tuskwright serve'"
+ours() { [ "$(basename "$(readlink "$1" 2>/dev/null)" 2>/dev/null)" = tuskwright ]; }
+taken=$(command -v tw 2>/dev/null || true)
+if [ -e "$short" ]; then taken=$short; fi
+if [ -n "$taken" ] && ! ours "$taken"; then
+  echo "Note: 'tw' is another program here ($taken), so use 'tuskwright'."
+else
+  ln -sf tuskwright "$short"
+  serve="'tuskwright serve' (or 'tw serve')"
+fi
+
 case ":$PATH:" in
   *":$bin_dir:"*) ;;
   *) echo "Add $bin_dir to your PATH, e.g.: echo 'export PATH=\"$bin_dir:\$PATH\"' >> ~/.profile" ;;
@@ -106,4 +120,4 @@ if ! "$tw" pg-tools >/dev/null 2>&1; then
     echo "Note: reading live databases needs pg_dump. Install the PostgreSQL client tools, or run 'tuskwright pg-tools --install'."
   fi
 fi
-echo "Run 'tuskwright serve' to open the UI in your browser."
+echo "Run $serve to open the UI in your browser."

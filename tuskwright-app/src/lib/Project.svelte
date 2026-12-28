@@ -552,7 +552,7 @@
       <svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5" /></svg>
     </button>
     <div class="proj">
-      <strong>{name}</strong>
+      <strong title={name}>{name}</strong>
       <span title={dir}>{dir}</span>
     </div>
     <div class="grow"></div>
@@ -612,7 +612,7 @@
         {#if !target}
           <div class="empty"><p>Add a target database to browse it and run queries.</p><button class="btn" onclick={() => manage()}>Add a target</button></div>
         {:else}
-          <div class="live"><span class="dot-live" class:bad={!!dbError}></span>{target.name} <span>{mask(target.url)}</span></div>
+          <div class="live"><span class="dot-live" class:bad={!!dbError}></span>{target.name} <span title={mask(target.url)}>{mask(target.url)}</span></div>
           {#if dbLoading}
             <p class="hint"><span class="spinner"></span> Reading the schema…</p>
           {:else if dbError}
@@ -901,7 +901,7 @@
       <span>Not built yet</span>
     {/if}
     <span>{files.length} files</span>
-    {#if target}<span>Environment: {target.name} · {mask(target.url)}</span>{/if}
+    {#if target}<span class="where" title={mask(target.url)}>Environment: {target.name} · {mask(target.url)}</span>{/if}
     <div class="grow"></div>
     {#if migrating() && jobs.job}
       {@const j = jobs.job}
@@ -1018,15 +1018,15 @@
   .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
   .bar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; }
   .proj { display: grid; min-width: 0; }
-  .proj strong { font-size: 14.5px; }
+  .proj strong { font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .proj span { font: 11px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40vw; }
   .grow { flex: 1; }
   .target { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px 0 10px; border: 1px solid var(--border); border-radius: 7px; color: var(--accent); }
   .target :global(.trigger) { max-width: 180px; font-weight: 500; }
   .link { border: 0; background: none; color: var(--accent); font-size: 12.5px; padding: 0 6px; }
 
-  .body { display: grid; grid-template-columns: 44px minmax(220px, 300px) 1fr; flex: 1; min-height: 0; }
-  .body.with-assistant { grid-template-columns: 44px minmax(220px, 300px) 1fr minmax(300px, 400px); }
+  .body { display: grid; grid-template-columns: 44px clamp(240px, 24vw, 300px) minmax(0, 1fr); flex: 1; min-height: 0; }
+  .body.with-assistant { grid-template-columns: 44px clamp(200px, 20vw, 300px) minmax(0, 1fr) clamp(290px, 28vw, 400px); }
   .assistant { min-width: 0; min-height: 0; background: var(--surface); border-left: 1px solid var(--border); }
   .assistant[hidden] { display: none; }
   .activity { display: flex; flex-direction: column; gap: 2px; padding: 6px 4px; background: var(--surface-2); border-right: 1px solid var(--border); }
@@ -1038,12 +1038,12 @@
   .side-head { display: flex; align-items: center; gap: 6px; padding: 8px 8px 4px 12px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); flex: none; }
   .side-head em { font-style: normal; color: var(--faint); }
   .tiny { height: 22px; padding: 0 7px; font-size: 11.5px; text-transform: none; letter-spacing: 0; font-weight: 500; }
-  .live { display: flex; align-items: center; gap: 6px; padding: 2px 12px 0; font-size: 12.5px; font-weight: 600; min-width: 0; white-space: nowrap; }
-  .live span:last-child { font: 400 11px var(--mono); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .live { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; padding: 2px 12px 0; font-size: 12.5px; font-weight: 600; min-width: 0; white-space: nowrap; }
+  .live span:last-child { max-width: 100%; font: 400 11px var(--mono); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dot-live { width: 7px; height: 7px; border-radius: 50%; background: var(--added); flex: none; }
   .dot-live.bad { background: var(--danger); }
   .pg-hint { padding: 0 12px 8px; }
-  .err-text { color: var(--danger) !important; white-space: pre-wrap; font-family: var(--mono); }
+  .err-text { color: var(--danger) !important; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); }
   .empty { padding: 24px 16px; color: var(--muted); display: grid; gap: 10px; justify-items: start; }
   .empty p { margin: 0; }
   .history-list { overflow: auto; padding-bottom: 8px; flex: 1; min-height: 0; }
@@ -1076,11 +1076,11 @@
   .welcome { margin: auto; max-width: 560px; padding: 32px; color: var(--muted); }
   .welcome h2 { color: var(--text); margin: 0 0 6px; font-size: 20px; }
   .welcome ul { padding-left: 18px; display: grid; gap: 8px; }
-  .file-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
-  .path { font: 12px var(--mono); color: var(--muted); }
+  .file-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .path { font: 12px var(--mono); color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
   .file-bar svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   .muted { color: var(--muted); }
-  .small { font-size: 12px; }
+  .small { font-size: 12px; white-space: nowrap; }
   .editor { position: relative; flex: 1; min-height: 0; background: var(--surface); }
   .fill { position: absolute; inset: 0; overflow: auto; }
   .fill :global(.cm-editor) { height: 100%; }
@@ -1091,7 +1091,10 @@
   .problems strong { font: 600 12px var(--mono); white-space: nowrap; }
   .problems span:last-child { color: var(--muted); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
   .err { color: var(--danger); }
-  .status-strip { display: flex; gap: 16px; align-items: center; height: 24px; padding: 0 12px; font-size: 11.5px; color: var(--muted); background: var(--surface-2); border-top: 1px solid var(--border); }
+  .status-strip > * { flex: none; }
+  .status-strip > .grow { flex: 1; }
+  .status-strip > .where { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .status-strip { white-space: nowrap; display: flex; gap: 16px; align-items: center; height: 24px; padding: 0 12px; font-size: 11.5px; color: var(--muted); background: var(--surface-2); border-top: 1px solid var(--border); }
   .link-plain { border: 0; background: none; padding: 0; font-size: 11.5px; color: var(--added); }
   .link-plain.bad { color: var(--danger); }
 
@@ -1113,7 +1116,6 @@
   .plain input:focus { border-color: var(--accent); }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   code { font: 12px var(--mono); color: var(--text); }
-  .danger-fill { background: var(--danger) !important; border-color: var(--danger) !important; color: #fff !important; }
   .job { display: inline-flex; align-items: center; gap: 8px; color: var(--accent-strong); font-weight: 600; }
   .job .link-plain { text-decoration: underline; }
   .pipeline { display: grid; gap: 2px; padding: 4px 10px 12px; overflow: auto; }
@@ -1129,7 +1131,7 @@
   .env-actions { display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
   .env-track { font-size: 11.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
   .env-track em { font-style: normal; }
-  .env-track .behind, .env-track .drift { color: var(--warn, #b45309); font-weight: 600; }
+  .env-track .behind, .env-track .drift { color: var(--changed); font-weight: 600; }
   .env-track .ok { color: var(--accent-strong); }
   .env-track .link-plain { text-decoration: underline; font-size: 11.5px; }
   .rollbacks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }

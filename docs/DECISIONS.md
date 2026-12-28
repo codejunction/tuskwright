@@ -107,6 +107,28 @@ Decision: The project workspace gets an activity bar: Project (files), Database,
 - New-object templates are placed by loading them and asking the project's folder rules (`structure.properties` included); child objects are appended to the table's file.
 Consequences: everything goes through `workspace::call`, so both shells get it with no shell changes. No DB-side migration table: it would show up as a difference on every compare.
 
+## ADR-035: Prebuilt plugins, and `tw`
+
+**Context.** The ten provider plugins needed Rust and a `cargo install` with a long URL. The user
+wants `tuskwright list plugins`, `install plugin supabase` and `uninstall plugin supabase`, prebuilt
+plugins, and a short name for the program.
+
+**Decision.** Every release has, for each system, `tuskwright-plugins-<target>.tar.gz` with the ten
+programs and its SHA-256.
+- They are files of the release, not of the git repository: ten programs for five systems are 50 MB
+  a release, which every clone would keep forever.
+- `install plugin` downloads the archive of its own version with the system's `curl`, checks it,
+  unpacks only the plugins asked for, starts each once, and only then puts them in Tuskwright's data
+  folder. A wrong name or a damaged file changes nothing.
+- One archive of 10 MB, not ten: a release has 10 more files instead of 100.
+- The plugins have Tuskwright's version, so `list plugins` can say which are from another one.
+- `uninstall plugin` removes what `install plugin` put there, never a plugin from elsewhere.
+- `tw` is a link (on Windows a hard link: a `.cmd` file would break arguments with `&`) that the
+  installers make next to `tuskwright`. They leave another program called `tw` alone.
+
+**Consequences.** Upgrading Tuskwright does not upgrade the plugins: `install plugin` again does.
+`tuskwright plugin list` stays, and says what each installed plugin can do.
+
 ## ADR-034: The ER diagram on Svelte Flow and dagre
 
 **Context.** The diagram of ADR-024 was a fixed picture: no zoom, no dragging, and one long column

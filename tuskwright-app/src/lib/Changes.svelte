@@ -274,7 +274,7 @@
 <div class="changes">
   <header class="bar">
     <div class="title">
-      <strong>{heading}</strong>
+      <strong title={heading}>{heading}</strong>
       {#if compared}
         <span class="muted">
           {nodes.length ? `${nodes.length} differences` : 'in sync'} · {compared.millis} ms
@@ -337,7 +337,7 @@
     </div>
   {/if}
   {#if ignoreList && nodes.length}
-    <div class="warn note" role="status">
+    <div class="caution note" role="status">
       This project has an ignore list (<code>.pgcodekeeperignore</code>), which Tuskwright does not read yet. What it hides is
       listed here too, and is changed or dropped like the rest: clear it on the left first.
     </div>
@@ -435,7 +435,7 @@
         {#if compared.aKind === 'database'}
           <div class="pane" style:display={tab === 'data' ? null : 'none'}>
             {#if mode === 'data' && !empty}
-              <div class="warn">
+              <div class="caution">
                 The schemas differ. Data only copies rows into the tables of {aLabel.split(' · ')[0]} as they are now:
                 promote the schema too when the copy needs its changes.
               </div>
@@ -547,8 +547,8 @@
 
 <style>
   .changes { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .bar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
-  .title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .title { display: flex; align-items: baseline; gap: 10px; min-width: 0; white-space: nowrap; }
   .title strong { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .grow { flex: 1; }
   .muted { color: var(--muted); }
@@ -567,7 +567,7 @@
   .banner span { color: var(--text); font: 12px var(--mono); white-space: pre-wrap; }
   .loading { display: grid; place-items: center; align-content: center; gap: 12px; flex: 1; color: var(--muted); }
 
-  .body { display: grid; grid-template-columns: minmax(260px, 320px) 1fr; flex: 1; min-height: 0; }
+  .body { display: grid; grid-template-columns: min(320px, 38%) minmax(0, 1fr); flex: 1; min-height: 0; }
   .side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--surface); }
   .side-head { padding: 10px 12px 8px; display: grid; gap: 8px; border-bottom: 1px solid var(--border); }
   .search { height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); outline: 0; }
@@ -579,9 +579,9 @@
   }
   .chip.on { background: var(--text); border-color: var(--text); color: var(--surface); }
   .chip i { width: 7px; height: 7px; border-radius: 50%; }
-  .chip.added i, .dot.added { background: var(--added); }
-  .chip.removed i, .dot.removed { background: var(--removed); }
-  .chip.changed i, .dot.changed { background: var(--changed); }
+  .chip.added i, .dot.added { background: var(--added-dot); }
+  .chip.removed i, .dot.removed { background: var(--removed-dot); }
+  .chip.changed i, .dot.changed { background: var(--changed-dot); }
   .select-all { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--muted); }
   .select-all span { flex: 1; }
   .link { border: 0; background: none; color: var(--accent); padding: 0; font-size: 12px; }
@@ -601,7 +601,7 @@
   .none strong { color: var(--text); }
 
   .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
-  .tabs { display: flex; align-items: center; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; padding: 6px 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
   .tabs > button:not(.btn) {
     border: 0; background: none; padding: 6px 2px; margin-right: 12px; color: var(--muted); font-weight: 600;
     border-bottom: 2px solid transparent; display: inline-flex; gap: 6px; align-items: center;
@@ -631,11 +631,10 @@
   .ack { display: flex; gap: 8px; align-items: center; font-size: 13px; }
   .ack input { accent-color: var(--danger); }
   code { font: 12px var(--mono); color: var(--text); }
-  .danger-fill { background: var(--danger) !important; border-color: var(--danger) !important; color: #fff !important; }
   .busy { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 7px 12px; border-radius: 8px; background: var(--accent-soft); font-size: 12.5px; }
   .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-  .seg button { border: 0; background: none; padding: 5px 12px; color: var(--muted); font-size: 12.5px; }
+  .seg button { border: 0; background: none; padding: 5px 12px; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
   .seg button.on { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
   .note { margin: 8px 14px; }
-  .warn { margin-bottom: 8px; padding: 7px 10px; border-radius: 8px; background: var(--changed-soft); font-size: 12.5px; }
+  .caution { margin-bottom: 8px; padding: 7px 10px; border-radius: 8px; background: var(--changed-soft); font-size: 12.5px; }
 </style>

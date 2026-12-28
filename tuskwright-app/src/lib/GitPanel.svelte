@@ -205,9 +205,10 @@
   .hint { margin: 0; padding: 8px 12px; font-size: 12px; color: var(--faint); }
   .empty { padding: 16px 12px; display: grid; gap: 10px; justify-items: start; color: var(--muted); font-size: 12.5px; }
   .empty p { margin: 0; }
-  .branch { display: flex; align-items: center; gap: 6px; padding: 10px 8px 6px 12px; font-size: 12.5px; }
+  .branch { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 10px 6px 6px 12px; font-size: 12.5px; }
   .branch svg { width: 15px; height: 15px; fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; flex: none; }
-  .branch-pick { display: inline-flex; min-width: 0; max-width: 150px; }
+  .branch .btn { padding: 0 6px; }
+  .branch-pick { display: inline-flex; flex: 0 0 auto; max-width: 150px; }
   .new-branch { display: flex; gap: 6px; padding: 0 10px 6px; }
   .new-branch input { flex: 1; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--accent); border-radius: 6px; background: var(--bg); color: var(--text); font: 12.5px var(--mono); outline: 0; }
   .tiny { height: 20px; padding: 0 6px; font-size: 11px; text-transform: none; letter-spacing: 0; font-weight: 500; }
@@ -217,7 +218,6 @@
   .change:hover .undo, .undo:focus-visible { visibility: visible; }
   .undo:hover { background: var(--hover); color: var(--text); }
   .undo svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-  .danger-fill { background: var(--danger) !important; border-color: var(--danger) !important; color: #fff !important; }
   .branch em { font-style: normal; font-size: 11px; color: var(--muted); }
   .grow { flex: 1; }
   .small { height: 24px; padding: 0 8px; font-size: 12px; }

@@ -123,7 +123,7 @@
       <ul>
         {#each recent as r (r)}
           <li>
-            <button class="proj" onclick={() => open(r)}>
+            <button class="proj" title={r} onclick={() => open(r)}>
               <strong>{baseName(r)}</strong>
               <span>{r}</span>
             </button>

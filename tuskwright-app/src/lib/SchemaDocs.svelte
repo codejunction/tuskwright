@@ -122,7 +122,7 @@
 
 <style>
   .docs { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .bar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; white-space: nowrap; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
   .grow { flex: 1; }
   .muted { color: var(--muted); }
   .small { font-size: 12px; }

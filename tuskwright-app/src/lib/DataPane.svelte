@@ -300,7 +300,8 @@
 {/if}
 
 <style>
-  .data { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
+  .data { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; overflow: auto; }
+  .data > * { flex-shrink: 0; }
   .source, .knobs, .summary, .phases { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .field { display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .field :global(.trigger) { --h: 30px; font-weight: 400; }
@@ -329,8 +330,8 @@
   .phases li.done { background: var(--added-soft); border-color: transparent; color: var(--added); }
   .phases li.now { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); font-weight: 600; }
   .phases li.failed { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
-  .list { flex: 1; min-height: 0; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
-  .head, .row { display: grid; grid-template-columns: 28px 48px minmax(160px, 1.2fr) 100px 110px 2fr; align-items: center; gap: 8px; padding: 0 12px; }
+  .list { flex: 1 0 170px; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  .head, .row { display: grid; grid-template-columns: 28px 48px minmax(160px, 1.2fr) 100px 110px 2fr; align-items: center; gap: 8px; min-width: 620px; padding: 0 12px; }
   .head { position: sticky; top: 0; height: 30px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
   .row { min-height: 32px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
   .row:last-child { border-bottom: 0; }
@@ -351,5 +352,4 @@
   .ack { display: flex; gap: 8px; align-items: center; font-size: 13px; }
   .ack input { accent-color: var(--danger); }
   code { font: 12px var(--mono); color: var(--text); }
-  .danger-fill { background: var(--danger) !important; border-color: var(--danger) !important; color: #fff !important; }
 </style>

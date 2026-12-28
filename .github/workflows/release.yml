@@ -1,7 +1,7 @@
 name: release
 # Push a tag like v0.1.0: builds the CLI (with the web UI embedded) and the desktop installers
-# for every platform and attaches them to a GitHub release. install.sh / install.ps1 download
-# the CLI archives from the latest release.
+# for every platform and attaches them to a GitHub release, with the plugins. install.sh /
+# install.ps1 download the CLI archives from the latest release.
 on:
   push:
     tags: ["v*"]
@@ -69,20 +69,14 @@ jobs:
         run: |
           [ "$RUNNER_OS" = Windows ] && export LIBCLANG_PATH="C:/Program Files/LLVM/bin"
           cargo build --release --locked --target ${{ matrix.target }}
+      - name: Build the plugins (`tuskwright install plugin` downloads them)
+        working-directory: plugins/providers
+        run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Package and upload
         shell: bash
         run: |
-          name=tuskwright-${{ matrix.target }}
-          dir=tuskwright/target/${{ matrix.target }}/release
-          if [ "$RUNNER_OS" = Windows ]; then
-            asset=$name.zip
-            7z a -tzip "$asset" "./$dir/tuskwright.exe" LICENSE NOTICE README.md
-          else
-            asset=$name.tar.gz
-            tar -czf "$asset" -C "$dir" tuskwright -C "$GITHUB_WORKSPACE" LICENSE NOTICE README.md
-          fi
-          if command -v sha256sum >/dev/null; then sha256sum "$asset"; else shasum -a 256 "$asset"; fi > "$asset.sha256"
-          gh release upload "$TAG" "$asset" "$asset.sha256" --clobber
+          .github/package.sh ${{ matrix.target }} dist
+          gh release upload "$TAG" dist/* --clobber
 
   desktop:
     needs: create

@@ -29,9 +29,9 @@
 {/if}
 
 <style>
-  .line { fill: none; stroke: var(--faint); stroke-width: 1.4; pointer-events: none; }
+  .line { fill: none; stroke: var(--line); stroke-width: 1.4; pointer-events: none; }
   .reach { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
-  circle { fill: var(--faint); }
+  circle { fill: var(--line); }
   .lit .line, g:hover .line { stroke: var(--accent); stroke-width: 2; }
   .lit circle, g:hover circle { fill: var(--accent); }
   .dim { opacity: 0.2; }

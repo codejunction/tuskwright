@@ -100,7 +100,7 @@
       <button class="btn" onclick={() => explain(false)} title="Show the query plan without running the query">Explain</button>
       <button class="btn" onclick={() => explain(true)} title="Run the query and show its plan with real times; changes are rolled back">Explain analyze</button>
     {/if}
-    <span class="on">on <strong>{target}</strong> <span class="muted">{mask(url)}</span></span>
+    <span class="on" title={mask(url)}>on <strong>{target}</strong> <span class="muted">{mask(url)}</span></span>
     <div class="grow"></div>
     {#if run}
       <span class="muted small">{run.error ? 'Failed' : 'Done'} · {run.millis} ms</span>
@@ -150,8 +150,8 @@
 
 <style>
   .qp { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-  .bar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
-  .on { font-size: 12.5px; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .on { font-size: 12.5px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .muted { color: var(--muted); }
   .small { font-size: 12px; }
   .grow { flex: 1; }
@@ -167,7 +167,7 @@
   .error strong { color: var(--danger); font-size: 12.5px; }
   .error pre { margin: 6px 0 0; font: 12px var(--mono); white-space: pre-wrap; }
   .error p { margin: 6px 0 0; }
-  .grid-bar { display: flex; align-items: center; padding: 4px 12px; font-size: 12px; color: var(--muted); flex: none; }
+  .grid-bar { display: flex; flex-wrap: wrap; align-items: center; padding: 4px 12px; font-size: 12px; color: var(--muted); flex: none; }
   .tip { margin-right: 10px; color: var(--faint); font-size: 11.5px; }
   .stop { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
 </style>

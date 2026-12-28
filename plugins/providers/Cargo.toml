@@ -1,6 +1,6 @@
 [package]
 name = "tuskwright-providers"
-version = "0.1.0"
+version = "0.1.8"
 edition = "2024"
 license = "Apache-2.0"
 description = "Tuskwright's plugins for hosted PostgreSQL: one program for each provider"
@@ -12,3 +12,10 @@ ureq = { version = "3", features = ["json"] }
 
 [lints.rust]
 unsafe_code = "forbid"
+
+# Small: `tuskwright install plugin` downloads them.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

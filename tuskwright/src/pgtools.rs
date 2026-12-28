@@ -11,9 +11,10 @@ use std::path::{Path, PathBuf};
 pub const VERSION: &str = "18.7.0";
 const RELEASES: &str = "https://github.com/theseus-rs/postgresql-binaries/releases/download";
 
-/// `pg/` in the user's data folder: `%LOCALAPPDATA%\tuskwright`, `~/Library/Application
-/// Support/tuskwright`, or `$XDG_DATA_HOME/tuskwright` (`~/.local/share/tuskwright`).
-pub fn dir() -> Option<PathBuf> {
+/// Tuskwright's own folder for `name` in the user's data folder: `%LOCALAPPDATA%\tuskwright`,
+/// `~/Library/Application Support/tuskwright`, or `$XDG_DATA_HOME/tuskwright`
+/// (`~/.local/share/tuskwright`).
+pub(crate) fn data(name: &str) -> Option<PathBuf> {
     let var = |k: &str| {
         std::env::var_os(k)
             .filter(|v| !v.is_empty())
@@ -26,10 +27,15 @@ pub fn dir() -> Option<PathBuf> {
     } else {
         var("XDG_DATA_HOME").or_else(|| var("HOME").map(|h| h.join(".local/share")))?
     };
-    Some(data.join("tuskwright").join("pg"))
+    Some(data.join("tuskwright").join(name))
 }
 
-fn exe(name: &str) -> String {
+/// Where the downloaded tools are.
+pub fn dir() -> Option<PathBuf> {
+    data("pg")
+}
+
+pub(crate) fn exe(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
 
@@ -80,7 +86,7 @@ pub fn status() -> Status {
 }
 
 /// The build for this system; the Windows x64 one also runs on Windows on ARM.
-fn target() -> Option<&'static str> {
+pub(crate) fn target() -> Option<&'static str> {
     Some(match (std::env::consts::OS, std::env::consts::ARCH) {
         ("windows", "x86_64" | "aarch64") => "x86_64-pc-windows-msvc",
         ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
@@ -101,7 +107,7 @@ fn system_tool(name: &str) -> PathBuf {
     }
 }
 
-fn run(name: &str, args: &[&str], at: &Path, progress: bool) -> Result<(), String> {
+pub(crate) fn run(name: &str, args: &[&str], at: &Path, progress: bool) -> Result<(), String> {
     let mut c = crate::live::command(&system_tool(name).to_string_lossy());
     c.args(args).current_dir(at);
     if progress {
@@ -125,6 +131,31 @@ fn sha256(path: &Path) -> Result<String, String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Downloads `{url}/{archive}` into the folder `at` and checks it against `{archive}.sha256` there.
+/// `progress`: show curl's progress bar on standard error (the command line).
+pub(crate) fn fetch(url: &str, archive: &str, at: &Path, progress: bool) -> Result<(), String> {
+    let curl = |file: &str, out: &str, p: bool| {
+        let from = format!("{url}/{file}");
+        let how = if p { "--progress-bar" } else { "-sS" };
+        run(
+            "curl",
+            &[how, "-fL", "--retry", "2", "-o", out, &from],
+            at,
+            p,
+        )
+    };
+    curl(&format!("{archive}.sha256"), "sum", false)?;
+    curl(archive, archive, progress)?;
+    let sums = std::fs::read_to_string(at.join("sum")).map_err(|e| e.to_string())?;
+    let want = sums.split_whitespace().next().unwrap_or("");
+    if want.to_ascii_lowercase() != sha256(&at.join(archive))? {
+        return Err(format!(
+            "{archive}: the checksum does not match; nothing was installed"
+        ));
+    }
+    Ok(())
+}
+
 /// Downloads and unpacks the tools (replacing an earlier download); returns their `bin` folder.
 /// `progress`: show curl's progress bar on standard error (the command line).
 pub fn install(progress: bool) -> Result<PathBuf, String> {
@@ -138,25 +169,7 @@ pub fn install(progress: bool) -> Result<PathBuf, String> {
     let result = (|| {
         let name = format!("postgresql-{VERSION}-{target}");
         let archive = format!("{name}.tar.gz");
-        let url = format!("{RELEASES}/{VERSION}/{archive}");
-        let curl = |url: &str, out: &str, p: bool| {
-            let mut a = vec!["-fL", "--retry", "2", "-o", out, url];
-            a.insert(0, if p { "--progress-bar" } else { "-sS" });
-            run("curl", &a, &tmp, p)
-        };
-        curl(&format!("{url}.sha256"), "sum", false)?;
-        curl(&url, &archive, progress)?;
-        let sums = std::fs::read_to_string(tmp.join("sum")).map_err(|e| e.to_string())?;
-        let want = sums
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if want != sha256(&tmp.join(&archive))? {
-            return Err(format!(
-                "{archive}: the checksum does not match; nothing was installed"
-            ));
-        }
+        fetch(&format!("{RELEASES}/{VERSION}"), &archive, &tmp, progress)?;
         run("tar", &["-xzf", &archive], &tmp, false)?;
         if dest.exists() {
             std::fs::remove_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
