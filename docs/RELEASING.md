@@ -42,11 +42,11 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=init.defaultBranch GIT_CONFIG_VALUE_0
 export TUSKWRIGHT_SHELL=cmd.exe     # Windows; e.g. /bin/sh elsewhere
 tuskwright/target/release/tuskwright serve --port 7070 --token devtoken &
 
-# 3. From the repository root: the demo project folder must not exist yet
-rm -rf /d/demo/shop
+# 3. From the repository root, like the server: the demo project folders must not exist yet
+rm -rf /d/demo/shop /d/demo/store
 playwright-cli -s=docs open "http://localhost:7070/?token=devtoken"
 playwright-cli -s=docs resize 1440 900
 playwright-cli -s=docs run-code --filename=docs/screenshots/capture.js
 ```
 
-The database URL, the demo folder and the token are constants at the top of `capture.js`.
+The database URL, the demo folders and the token are constants at the top of `capture.js`.

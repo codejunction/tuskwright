@@ -10,6 +10,7 @@ async (page) => {
   const SERVER = 'postgres://postgres@127.0.0.1:54329';
   const DB = `${SERVER}/shop`;
   const DIR = 'D:\\demo\\shop'; // must not exist yet
+  const DIAGRAM_DIR = 'D:\\demo\\store'; // nor this one
   const OUT = 'docs/screenshots';
 
   const api = async (cmd, args) => {
@@ -210,11 +211,6 @@ GROUP BY c.name;`);
   await page.locator('.plan .step').first().waitFor({ timeout: 30000 });
   await shot('explain');
 
-  // ---- schema docs with the ER diagram
-  await page.getByRole('button', { name: 'Docs', exact: true }).click();
-  await page.locator('.svelte-flow__node').first().waitFor({ timeout: 30000 });
-  await shot('docs');
-
   // ---- the assistant: Claude Code (signed in on this computer) answers with Tuskwright's tools
   await page.getByRole('button', { name: 'Assistant', exact: true }).click();
   await page.getByRole('button', { name: 'Start Claude Code' }).click();
@@ -226,5 +222,18 @@ GROUP BY c.name;`);
   await page.getByRole('button', { name: 'Send' }).waitFor({ timeout: 180000 });
   await page.locator('.chat .list').evaluate((el) => (el.scrollTop = 0)); // the question and its tool calls
   await shot('assistant');
-  return 'captured home, editor, publish-light, publish-dark, script, query, git, environments, data, rollback, explain, docs, assistant';
+
+  // ---- schema docs: the ER diagram of a project with more tables, one of them selected
+  await api('exportProject', { source: 'docs/screenshots/diagram.sql', dir: DIAGRAM_DIR });
+  await page.evaluate((dir) => {
+    localStorage.setItem('tw.projects', JSON.stringify([dir]));
+    localStorage.setItem('tw.lastProject', 'null');
+  }, DIAGRAM_DIR);
+  await page.goto(`${BASE}/?token=${TOKEN}`);
+  await page.getByRole('button', { name: /^store/ }).first().click();
+  await page.getByRole('button', { name: 'Docs', exact: true }).click();
+  await page.locator('.svelte-flow__node[data-id="sales.orders"] .head').click({ timeout: 30000 });
+  await page.mouse.move(700, 780);
+  await shot('docs');
+  return 'captured home, editor, publish-light, publish-dark, script, query, git, environments, data, rollback, explain, assistant, docs';
 }

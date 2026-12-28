@@ -64,7 +64,7 @@ the scripts offer to download the PostgreSQL client tools for Tuskwright (see
 
 | Variable | Effect |
 |---|---|
-| `TUSKWRIGHT_VERSION` | Install a given release, e.g. `v0.1.6` (default: latest) |
+| `TUSKWRIGHT_VERSION` | Install a given release, e.g. `v0.1.7` (default: latest) |
 | `TUSKWRIGHT_INSTALL` | Install into another folder (default: where it is already installed) |
 | `TUSKWRIGHT_PG_TOOLS` | `1` downloads the PostgreSQL client tools when `pg_dump` is missing, `0` skips them (default: ask) |
 | `TUSKWRIGHT_FORCE` | `1` reinstalls when that version is already installed |
@@ -352,11 +352,12 @@ A plugin knows a provider: where a database is, what in it belongs to the provid
 branch it. There are ten, one program each:
 
 ```sh
-cargo install --path plugins/providers                                   # all of them
-cargo install --path plugins/providers --bin tuskwright-plugin-neon      # or one
+cargo install --git https://github.com/codejunction/tuskwright tuskwright-providers                               # all of them
+cargo install --git https://github.com/codejunction/tuskwright tuskwright-providers --bin tuskwright-plugin-neon   # or one
 ```
 
-They have to be in your PATH, where Cargo puts them, or in a folder of `TUSKWRIGHT_PLUGIN_PATH`.
+They are not part of the downloads yet, so this needs [Rust](https://rustup.rs). They have to be in
+your PATH, where Cargo puts them, or in a folder of `TUSKWRIGHT_PLUGIN_PATH`.
 
 | Provider | Name | Sign in with | Database password | Branches for `test-migrate` | Backups | A resource |
 |---|---|---|---|---|---|---|
