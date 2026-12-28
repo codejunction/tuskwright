@@ -212,7 +212,7 @@ GROUP BY c.name;`);
 
   // ---- schema docs with the ER diagram
   await page.getByRole('button', { name: 'Docs', exact: true }).click();
-  await page.getByText('Diagram').waitFor({ timeout: 30000 });
+  await page.locator('.svelte-flow__node').first().waitFor({ timeout: 30000 });
   await shot('docs');
 
   // ---- the assistant: Claude Code (signed in on this computer) answers with Tuskwright's tools
