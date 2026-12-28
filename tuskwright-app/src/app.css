@@ -9,21 +9,27 @@
   --border: #e4e2de;
   --border-strong: #d4d1cb;
   --text: #1c1b19;
-  --muted: #6e6a63;
-  --faint: #a8a39b;
+  --muted: #5f5b55;
+  --faint: #6d6962;
+  --line: #a8a39b;
   --accent: #0f766e;
   --accent-strong: #0b5f58;
   --accent-soft: #e3f3f1;
   --on-accent: #ffffff;
   --selection: #cdeae6;
-  --added: #15803d;
+  --added: #13713a;
   --added-soft: #e6f4ea;
-  --removed: #c2410c;
+  --removed: #b33a0a;
   --removed-soft: #fbece3;
-  --changed: #a16207;
+  --changed: #8f5706;
   --changed-soft: #f8f1dc;
+  /* Dots and bars: brighter than the text of the same meaning, to tell them apart. */
+  --added-dot: #16a34a;
+  --removed-dot: #dc4a12;
+  --changed-dot: #e0a800;
   --danger: #b91c1c;
   --danger-soft: #fdecec;
+  --danger-fill: #b91c1c;
   --diff-line: #f3f8ec;
   --diff-text: #d9ecc4;
   --diff-del: #fbeee9;
@@ -47,8 +53,9 @@
     --border: #25282d;
     --border-strong: #33373e;
     --text: #e8e6e3;
-    --muted: #9a9790;
-    --faint: #5c5a55;
+    --muted: #a5a29b;
+    --faint: #94918a;
+    --line: #5c5a55;
     --accent: #2dd4bf;
     --accent-strong: #5eead4;
     --accent-soft: #0f2e2b;
@@ -60,8 +67,12 @@
     --removed-soft: #2c1a10;
     --changed: #facc15;
     --changed-soft: #2a240c;
+    --added-dot: #4ade80;
+    --removed-dot: #fb923c;
+    --changed-dot: #facc15;
     --danger: #f87171;
     --danger-soft: #2d1414;
+    --danger-fill: #dc2626;
     --diff-line: #142116;
     --diff-text: #1f3a22;
     --diff-del: #2a1712;
@@ -85,8 +96,9 @@
   --border: #25282d;
   --border-strong: #33373e;
   --text: #e8e6e3;
-  --muted: #9a9790;
-  --faint: #5c5a55;
+  --muted: #a5a29b;
+  --faint: #94918a;
+  --line: #5c5a55;
   --accent: #2dd4bf;
   --accent-strong: #5eead4;
   --accent-soft: #0f2e2b;
@@ -98,8 +110,12 @@
   --removed-soft: #2c1a10;
   --changed: #facc15;
   --changed-soft: #2a240c;
+  --added-dot: #4ade80;
+  --removed-dot: #fb923c;
+  --changed-dot: #facc15;
   --danger: #f87171;
   --danger-soft: #2d1414;
+  --danger-fill: #dc2626;
   --diff-line: #142116;
   --diff-text: #1f3a22;
   --diff-del: #2a1712;
@@ -143,6 +159,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .btn.primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
 .btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
+.btn.danger-fill, .btn.danger-fill:hover:not(:disabled) { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
 .btn.ghost { border-color: transparent; background: transparent; }
 .btn.ghost:hover:not(:disabled) { background: var(--hover); }
 .btn.icon { width: 30px; padding: 0; justify-content: center; }

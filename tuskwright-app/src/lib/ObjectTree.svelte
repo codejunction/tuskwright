@@ -67,7 +67,7 @@
       <button class="twisty" aria-label="Toggle {s.schema}" onclick={() => toggle(key)}>
         <svg viewBox="0 0 16 16" class:closed={collapsed.has(key)}><path d="M4 6l4 4 4-4" /></svg>
       </button>
-      <button class="label" onclick={() => (s.file ? onopen(s.file) : toggle(key))}>
+      <button class="label" title={s.schema} onclick={() => (s.file ? onopen(s.file) : toggle(key))}>
         <span class="ico schema-ico"></span><span class="nm">{s.schema}</span>
       </button>
       {#if onadd}
@@ -136,7 +136,7 @@
   .twisty { width: 16px; height: 16px; flex: none; display: grid; place-items: center; border: 0; background: none; padding: 0; color: var(--muted); }
   .twisty svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; transition: transform 0.12s; }
   .twisty svg.closed { transform: rotate(-90deg); }
-  .ico { width: 8px; height: 8px; border-radius: 2px; flex: none; background: var(--faint); }
+  .ico { width: 8px; height: 8px; border-radius: 2px; flex: none; background: var(--line); }
   .schema-ico { background: var(--accent); }
   .k-table { background: #3b82f6; }
   .k-view { background: #8b5cf6; }

@@ -57,6 +57,9 @@ The scripts download the latest [release](https://github.com/codejunction/tuskwr
 its SHA-256 checksum. They install the single `tuskwright` binary, which includes the web UI, into
 `~/.local/bin`; on Windows they use `%LOCALAPPDATA%\Programs\tuskwright` and add it to your PATH.
 
+**`tw` is short for `tuskwright`**: `tw serve`, `tw diff a.sql b.sql`. The scripts put it next to
+`tuskwright`, unless you have another program called `tw`, which they leave alone.
+
 **Run the same command again to upgrade.** It replaces the installed copy in place, even while it
 is running, and does nothing when you already have the latest version. When `pg_dump` is missing,
 the scripts offer to download the PostgreSQL client tools for Tuskwright (see
@@ -64,10 +67,11 @@ the scripts offer to download the PostgreSQL client tools for Tuskwright (see
 
 | Variable | Effect |
 |---|---|
-| `TUSKWRIGHT_VERSION` | Install a given release, e.g. `v0.1.7` (default: latest) |
+| `TUSKWRIGHT_VERSION` | Install a given release, e.g. `v0.1.8` (default: latest) |
 | `TUSKWRIGHT_INSTALL` | Install into another folder (default: where it is already installed) |
 | `TUSKWRIGHT_PG_TOOLS` | `1` downloads the PostgreSQL client tools when `pg_dump` is missing, `0` skips them (default: ask) |
 | `TUSKWRIGHT_FORCE` | `1` reinstalls when that version is already installed |
+| `TUSKWRIGHT_RELEASES` | Download from `<URL>/<version>/` instead of GitHub: a mirror of the releases. Also for `install plugin` |
 
 **Desktop app.** Installers for Windows (`.msi`, `.exe`), macOS (`.dmg`) and Linux (`.AppImage`,
 `.deb`, `.rpm`) are attached to each [release](https://github.com/codejunction/tuskwright/releases/latest).
@@ -296,6 +300,8 @@ tuskwright docs   ./my-project > SCHEMA.md                              # schema
 tuskwright serve  [--host 127.0.0.1] [--port 7070]                      # the UI in a browser
 tuskwright mcp    ./my-project                                          # the project as tools for an AI agent
 tuskwright pg-tools [--install]                     # which pg_dump is used; download the client tools
+tuskwright list plugins                             # for Neon, Supabase, ...: see below
+tuskwright install plugin supabase
 ```
 
 With `--data-from`, `deploy` copies the rows too (see [Data migration](#data-migration)):
@@ -349,15 +355,17 @@ jobs:
 ### Hosted PostgreSQL (plugins)
 
 A plugin knows a provider: where a database is, what in it belongs to the provider, and how to
-branch it. There are ten, one program each:
+branch it. There are ten. Install the ones you need:
 
 ```sh
-cargo install --git https://github.com/codejunction/tuskwright tuskwright-providers                               # all of them
-cargo install --git https://github.com/codejunction/tuskwright tuskwright-providers --bin tuskwright-plugin-neon   # or one
+tuskwright list plugins                 # the ten, and which are installed
+tuskwright install plugin supabase      # or several: tuskwright install plugin supabase neon
+tuskwright uninstall plugin supabase
 ```
 
-They are not part of the downloads yet, so this needs [Rust](https://rustup.rs). They have to be in
-your PATH, where Cargo puts them, or in a folder of `TUSKWRIGHT_PLUGIN_PATH`.
+They are built with every [release](https://github.com/codejunction/tuskwright/releases/latest);
+`install plugin` downloads the ones for your system and version and verifies the SHA-256 checksum.
+After an upgrade of Tuskwright, `list plugins` says which to install again.
 
 | Provider | Name | Sign in with | Database password | Branches for `test-migrate` | Backups | A resource |
 |---|---|---|---|---|---|---|
@@ -379,7 +387,8 @@ deploy; with `TUSKWRIGHT_PLUGIN_AWS_RDS_DB_USER` it is another. For a password i
 
 A password goes in `TUSKWRIGHT_<ENV>_PASSWORD`, as with any environment. Your address has to be let
 in by the provider's firewall, and Railway's service needs its TCP proxy. To write another plugin, in
-any language, see [`plugins/sdk`](plugins/sdk/src/lib.rs).
+any language, see [`plugins/sdk`](plugins/sdk/src/lib.rs); Tuskwright finds it in your PATH or in a
+folder of `TUSKWRIGHT_PLUGIN_PATH`.
 
 ```sh
 export NEON_API_KEY=...

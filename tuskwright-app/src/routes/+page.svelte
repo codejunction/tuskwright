@@ -131,7 +131,7 @@
   .theme button.on { background: var(--hover); color: var(--text); }
   .toasts { position: fixed; right: 16px; bottom: 40px; display: grid; gap: 8px; z-index: 60; }
   .toast { padding: 10px 14px; border-radius: 9px; background: var(--text); color: var(--surface); box-shadow: var(--shadow); max-width: 440px; font-size: 12.5px; animation: in 0.18s ease-out; white-space: pre-wrap; }
-  .toast.error { background: var(--danger); color: #fff; }
+  .toast.error { background: var(--danger-fill); color: #fff; }
   @keyframes in { from { transform: translateY(6px); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 </style>

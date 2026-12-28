@@ -5,7 +5,8 @@ tag when `README.md` or `docs/screenshots/` did not change since the previous ta
 
 ## Checklist
 
-1. **Version.** Set the same version in `tuskwright/Cargo.toml`, `tuskwright-app/package.json`
+1. **Version.** Set the same version in `tuskwright/Cargo.toml`, `plugins/providers/Cargo.toml` (a
+   test compares the two), `tuskwright-app/package.json`
    (then `npm install --package-lock-only`), `tuskwright-app/src-tauri/Cargo.toml`,
    `tuskwright-app/src-tauri/tauri.conf.json`, and the `TUSKWRIGHT_VERSION` example in
    `README.md`.
@@ -17,9 +18,12 @@ tag when `README.md` or `docs/screenshots/` did not change since the previous ta
 4. **Checks.** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`
    in `tuskwright/`; `npm run check` in `tuskwright-app/`.
 5. **Tag.** Commit, push `main`, then `git tag -a vX.Y.Z -m "Tuskwright X.Y.Z"` and push the tag.
-   The [release workflow](../.github/workflows/release.yml) builds and publishes everything.
-6. **Verify.** Install the release with both one-line installers (fresh and as an upgrade) and
-   check `tuskwright --version`.
+   The [release workflow](../.github/workflows/release.yml) builds and publishes everything: the
+   CLI, the plugins that `tuskwright install plugin` downloads, and the desktop app.
+6. **Verify.** Install the release with both one-line installers (fresh and as an upgrade), check
+   `tw --version` and try `tw install plugin neon`. The
+   [install workflow](../.github/workflows/install.yml) does the same on every system before a
+   release, with one that is not published.
 
 ## Screenshots
 

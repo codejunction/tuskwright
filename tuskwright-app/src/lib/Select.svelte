@@ -82,7 +82,7 @@
     onclick={() => (open ? (open = false) : show())}
     onkeydown={key}
   >
-    <span class="cur">{current?.label ?? ''}</span>
+    <span class="cur" title={current?.label}>{current?.label ?? ''}</span>
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
   </button>
   {#if open}
