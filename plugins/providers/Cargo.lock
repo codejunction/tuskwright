@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "tuskwright-providers"
-version = "0.1.0"
+version = "0.1.8"
 dependencies = [
  "serde_json",
  "tuskwright-plugin-sdk",

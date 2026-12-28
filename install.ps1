@@ -6,6 +6,7 @@
 #                                       %LOCALAPPDATA%\Programs\tuskwright)
 #   $env:TUSKWRIGHT_PG_TOOLS = '1'|'0'  download the PostgreSQL client tools when pg_dump is missing, or not (default: ask)
 #   $env:TUSKWRIGHT_FORCE = '1'         reinstall when that version is already installed
+#   $env:TUSKWRIGHT_RELEASES = 'URL'    download from URL/<version>/ instead of GitHub (a mirror)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -34,7 +35,8 @@ if ($current -eq $want -and $env:TUSKWRIGHT_FORCE -ne '1') {
     else { Write-Host "Installing tuskwright $want into $binDir" }
     # One x64 build: Windows on ARM runs it under emulation.
     $asset = 'tuskwright-x86_64-pc-windows-msvc.zip'
-    $url = "https://github.com/$repo/releases/download/$tag/$asset"
+    $from = if ($env:TUSKWRIGHT_RELEASES) { $env:TUSKWRIGHT_RELEASES } else { "https://github.com/$repo/releases/download" }
+    $url = "$from/$tag/$asset"
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid())
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
@@ -61,6 +63,27 @@ if ($current -eq $want -and $env:TUSKWRIGHT_FORCE -ne '1') {
     Write-Host "Installed $(& $exe --version) to $exe"
 }
 
+# `tw`, the short name: a hard link next to it, unless that is another program's name.
+function Test-Ours($path) {
+    if (-not $path) { return $false }
+    try { return "$(& $path --version 2>$null)" -like 'tuskwright *' } catch { return $false }
+}
+$short = Join-Path $binDir 'tw.exe'
+$serve = "'tuskwright serve'"
+$taken = if (Test-Path $short) { $short }
+    else { Get-Command tw -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { if ($_.Source) { $_.Source } else { "the $($_.CommandType) $($_.Name)" } } }
+if ($taken -and -not (Test-Ours $taken)) {
+    Write-Host "Note: 'tw' is another program here ($taken), so use 'tuskwright'."
+} else {
+    # The old one can be running: out of the way, like tuskwright.exe above.
+    Remove-Item "$short.old" -Force -ErrorAction SilentlyContinue
+    if (Test-Path $short) { Move-Item $short "$short.old" -Force }
+    try { New-Item -ItemType HardLink -Path $short -Target $exe | Out-Null }
+    catch { Copy-Item $exe $short -Force }
+    Remove-Item "$short.old" -Force -ErrorAction SilentlyContinue
+    $serve = "'tuskwright serve' (or 'tw serve')"
+}
+
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (($userPath -split ';') -notcontains $binDir -and ($env:Path -split ';') -notcontains $binDir) {
     [Environment]::SetEnvironmentVariable('Path', (@($userPath, $binDir) | Where-Object { $_ }) -join ';', 'User')
@@ -83,4 +106,4 @@ if ($LASTEXITCODE -ne 0) {
     if ($choice -eq '1') { & $exe pg-tools --install }
     else { Write-Host "Note: reading live databases needs pg_dump. Install the PostgreSQL client tools, or run 'tuskwright pg-tools --install'." }
 }
-Write-Host "Run 'tuskwright serve' to open the UI in your browser."
+Write-Host "Run $serve to open the UI in your browser."

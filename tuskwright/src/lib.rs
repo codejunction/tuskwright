@@ -12,6 +12,7 @@ pub mod docs;
 pub mod envs;
 pub mod git;
 pub mod graph;
+pub mod install;
 pub mod java;
 pub mod kinds;
 pub mod live;

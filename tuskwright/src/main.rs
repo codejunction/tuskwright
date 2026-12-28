@@ -4,7 +4,7 @@ use clap::{Args, Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tuskwright::plugins::{self, Plugin, sdk};
-use tuskwright::{Settings, danger, datamove, envs, live, project};
+use tuskwright::{Settings, danger, datamove, envs, install, live, project};
 
 #[derive(Parser)]
 #[command(
@@ -94,7 +94,16 @@ enum Cmd {
         #[command(subcommand)]
         cmd: EnvCmd,
     },
-    /// Provider plugins (`tuskwright-plugin-<provider>`): which there are, and what they reach.
+    /// List what there is to install: `tuskwright list plugins`.
+    #[command(subcommand)]
+    List(ListCmd),
+    /// Install a plugin for hosted PostgreSQL: `tuskwright install plugin supabase`.
+    #[command(subcommand)]
+    Install(InstallCmd),
+    /// Remove a plugin: `tuskwright uninstall plugin supabase`.
+    #[command(subcommand)]
+    Uninstall(UninstallCmd),
+    /// Use the installed plugins: what they can do, whether they can sign in, what they find.
     ///
     /// Credentials: the variable each plugin names, or TUSKWRIGHT_PLUGIN_<PROVIDER>_<KEY>.
     Plugin {
@@ -123,6 +132,35 @@ enum Cmd {
         /// No file changes: the agent only reads, compares and queries.
         #[arg(long)]
         read_only: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ListCmd {
+    /// The plugins for hosted PostgreSQL (Neon, Supabase, ...), installed or not.
+    #[command(alias = "plugin")]
+    Plugins,
+}
+
+#[derive(Subcommand)]
+enum InstallCmd {
+    /// Download the plugin of this version of Tuskwright, in place of the one there is.
+    #[command(alias = "plugins")]
+    Plugin {
+        /// Which, as `tuskwright list plugins` names them; one or more.
+        #[arg(required = true, value_name = "NAME")]
+        names: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum UninstallCmd {
+    /// Remove a plugin that `tuskwright install plugin` installed.
+    #[command(alias = "plugins")]
+    Plugin {
+        /// Which, as `tuskwright list plugins` names them; one or more.
+        #[arg(required = true, value_name = "NAME")]
+        names: Vec<String>,
     },
 }
 
@@ -601,6 +639,18 @@ fn test_migrate(
     Ok(ExitCode::SUCCESS)
 }
 
+fn list_plugins() {
+    let all = install::list();
+    let wide = |f: fn(&install::Listed) -> &str| all.iter().map(|p| f(p).chars().count()).max();
+    let (a, b) = (
+        wide(|p| &p.name).unwrap_or(0),
+        wide(|p| &p.provider).unwrap_or(0),
+    );
+    for p in &all {
+        println!("{:a$}  {:b$}  {}", p.name, p.provider, p.state);
+    }
+}
+
 fn plugin_cmd(cmd: PluginCmd) -> Result<ExitCode, String> {
     match cmd {
         PluginCmd::List => {
@@ -971,6 +1021,21 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         }
         Cmd::Env { cmd } => return env_cmd(cmd),
         Cmd::Plugin { cmd } => return plugin_cmd(cmd),
+        Cmd::List(ListCmd::Plugins) => list_plugins(),
+        Cmd::Install(InstallCmd::Plugin { names }) => {
+            for (name, version) in install::install(&names, true)? {
+                println!("{name} is installed ({version})");
+            }
+        }
+        Cmd::Uninstall(UninstallCmd::Plugin { names }) => {
+            for name in names {
+                let other = install::uninstall(&name)?;
+                println!("{name} is uninstalled");
+                if let Some(path) = other {
+                    println!("  another copy is used from now on: {}", path.display());
+                }
+            }
+        }
         Cmd::Mcp {
             project: dir,
             envs,

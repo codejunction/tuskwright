@@ -15,7 +15,20 @@ use std::time::{Duration, Instant};
 pub use tuskwright_plugin_sdk as sdk;
 use tuskwright_plugin_sdk::{Connection, Credentials, Manifest, Purpose, SchemaRules, capability};
 
-const PREFIX: &str = "tuskwright-plugin-";
+pub(crate) const PREFIX: &str = "tuskwright-plugin-";
+/// The plugins that come with Tuskwright (`plugins/providers`): name and provider.
+pub const OURS: [(&str, &str); 10] = [
+    ("aiven", "Aiven"),
+    ("aws-rds", "Amazon RDS, Aurora"),
+    ("digitalocean", "DigitalOcean"),
+    ("gcp-sql", "Google Cloud SQL, AlloyDB"),
+    ("neon", "Neon"),
+    ("planetscale", "PlanetScale"),
+    ("prisma", "Prisma Postgres"),
+    ("railway", "Railway"),
+    ("render", "Render"),
+    ("supabase", "Supabase"),
+];
 const START: Duration = Duration::from_secs(5);
 const CALL: Duration = Duration::from_secs(60);
 /// Copying a database for a branch or a backup takes a provider minutes.
@@ -64,7 +77,7 @@ fn folders() -> Vec<PathBuf> {
         let v = std::env::var_os(name).unwrap_or_default();
         std::env::split_paths(&v).collect::<Vec<_>>()
     };
-    let own = crate::pgtools::dir().and_then(|d| Some(d.parent()?.join("plugins")));
+    let own = crate::pgtools::data("plugins");
     let mut all = split("TUSKWRIGHT_PLUGIN_PATH");
     all.extend(own);
     all.extend(split("PATH"));
@@ -112,10 +125,16 @@ impl Plugin {
             return Err(format!("{provider:?} is not the name of a provider"));
         }
         let path = installed().remove(provider).ok_or_else(|| {
-            format!(
-                "no plugin for {provider}: put {PREFIX}{provider} in a folder of \
-                 TUSKWRIGHT_PLUGIN_PATH or PATH"
-            )
+            if OURS.iter().any(|(n, _)| *n == provider) {
+                format!(
+                    "the {provider} plugin is not installed: tuskwright install plugin {provider}"
+                )
+            } else {
+                format!(
+                    "no plugin for {provider}: put {PREFIX}{provider} in a folder of \
+                     TUSKWRIGHT_PLUGIN_PATH or PATH"
+                )
+            }
         })?;
         Self::start(&path)
     }
