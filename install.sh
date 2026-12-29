@@ -21,6 +21,15 @@ case "$(uname -m)" in
   aarch64 | arm64) arch=aarch64 ;;
   *) echo "tuskwright: unsupported CPU $(uname -m)" >&2; exit 1 ;;
 esac
+if [ "$os-$arch" = apple-darwin-x86_64 ]; then
+  # A terminal under Rosetta says x86_64 on Apple silicon too.
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+    arch=aarch64
+  else
+    echo "tuskwright: Intel Macs are not supported, only Macs with Apple silicon (M1 or later)." >&2
+    exit 1
+  fi
+fi
 
 # Upgrade in place: the folder of the tuskwright on PATH, when it is writable.
 existing=$(command -v tuskwright 2>/dev/null || true)

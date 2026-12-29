@@ -107,6 +107,16 @@ Decision: The project workspace gets an activity bar: Project (files), Database,
 - New-object templates are placed by loading them and asking the project's folder rules (`structure.properties` included); child objects are appended to the table's file.
 Consequences: everything goes through `workspace::call`, so both shells get it with no shell changes. No DB-side migration table: it would show up as a difference on every compare.
 
+## ADR-036: No Intel Macs
+
+**Context.** The user wants Windows, Linux and Macs with Apple silicon only.
+
+**Decision.** Releases have no Intel Mac files. `install.sh` says so on an Intel Mac; on Apple silicon
+in a terminal under Rosetta, which also says x86_64, it installs the Apple silicon build. A build
+from source on an Intel Mac gets no downloads of client tools or plugins.
+
+**Consequences.** A release has 22 files. v0.1.8 is the last one with files for Intel Macs.
+
 ## ADR-035: Prebuilt plugins, and `tw`
 
 **Context.** The ten provider plugins needed Rust and a `cargo install` with a long URL. The user

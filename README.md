@@ -41,7 +41,7 @@ pgCodeKeeper's own test fixtures.
 
 ## Install
 
-**Linux and macOS** (x86_64 and arm64):
+**Linux** (x86_64 and arm64) **and macOS** (Apple silicon, M1 or later; not Intel Macs):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/codejunction/tuskwright/main/install.sh | sh
@@ -73,7 +73,7 @@ the scripts offer to download the PostgreSQL client tools for Tuskwright (see
 | `TUSKWRIGHT_FORCE` | `1` reinstalls when that version is already installed |
 | `TUSKWRIGHT_RELEASES` | Download from `<URL>/<version>/` instead of GitHub: a mirror of the releases. Also for `install plugin` |
 
-**Desktop app.** Installers for Windows (`.msi`, `.exe`), macOS (`.dmg`) and Linux (`.AppImage`,
+**Desktop app.** Installers for Windows (`.msi`, `.exe`), macOS (`.dmg`, Apple silicon) and Linux (`.AppImage`,
 `.deb`, `.rpm`) are attached to each [release](https://github.com/codejunction/tuskwright/releases/latest).
 
 ### Requirements

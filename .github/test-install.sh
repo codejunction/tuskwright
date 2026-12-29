@@ -64,4 +64,17 @@ fi
 before=$(cksum < "$bin/tw$exe")
 has "another tw is named" "$(installer)" "another program"
 [ "$before" = "$(cksum < "$bin/tw$exe")" ] || fail "the installer replaced another program called tw"
+
+# Macs: Apple silicon only, also from a terminal that runs under Rosetta and says x86_64.
+if [ -z "$exe" ]; then
+  mac=$work/mac
+  mkdir -p "$mac"
+  printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo x86_64 ;; esac\n' > "$mac/uname"
+  printf '#!/bin/sh\necho "$ARM"\n' > "$mac/sysctl"
+  chmod +x "$mac"/*
+  on_mac() { PATH=$mac:$PATH TUSKWRIGHT_INSTALL=$work/macbin sh install.sh 2>&1 || true; }
+  export TUSKWRIGHT_RELEASES=http://127.0.0.1:8099/none
+  has "Intel Macs are told" "$(ARM=0 on_mac)" "Intel Macs are not supported"
+  has "Rosetta gets the Apple silicon build" "$(ARM=1 on_mac)" "tuskwright-aarch64-apple-darwin.tar.gz"
+fi
 echo "all good"
