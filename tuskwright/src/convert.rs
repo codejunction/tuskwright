@@ -521,4 +521,30 @@ mod tests {
         }
         assert!(!after.contains("TRANSACTION"), "{sql}");
     }
+
+    #[test]
+    fn a_left_out_using_is_btree() {
+        let s = Settings::default();
+        let t = "CREATE TABLE public.t (a integer, r int4range);";
+        let written = format!(
+            "{t} CREATE INDEX t_a ON public.t (a);
+             ALTER TABLE public.t ADD CONSTRAINT t_x EXCLUDE (a WITH =);"
+        );
+        let from_server = format!(
+            "{t} CREATE INDEX t_a ON public.t USING btree (a);
+             ALTER TABLE public.t ADD CONSTRAINT t_x EXCLUDE USING btree (a WITH =);"
+        );
+        for (a, b) in [(&written, &from_server), (&from_server, &written)] {
+            let sql = diff_sql(a, b, &s).unwrap();
+            assert!(!sql.contains("t_a") && !sql.contains("t_x"), "{sql}");
+        }
+        // Another method is still a change.
+        let sql = diff_sql(
+            &written,
+            &format!("{t} CREATE INDEX t_a ON public.t USING hash (a);"),
+            &s,
+        )
+        .unwrap();
+        assert!(sql.contains("USING hash"), "{sql}");
+    }
 }

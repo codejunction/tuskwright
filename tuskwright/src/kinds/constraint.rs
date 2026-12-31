@@ -429,7 +429,7 @@ fn compare_unalterable(a: &Constraint, b: &Constraint) -> bool {
             base && map_eq(&x.params, &y.params)
                 && x.includes == y.includes
                 && same_columns(&x.columns, &y.columns)
-                && x.index_method == y.index_method
+                && super::index::same_method(&x.index_method, &y.index_method)
                 && x.predicate == y.predicate
                 && x.tablespace == y.tablespace
         }

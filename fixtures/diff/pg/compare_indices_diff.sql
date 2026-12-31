@@ -15,10 +15,6 @@ DROP INDEX public.i3;
 
 DROP INDEX public.i4;
 
-DROP INDEX public.i5;
-
-DROP INDEX public.i6;
-
 DROP INDEX public.i7_1;
 
 DROP INDEX public.i7_2;
@@ -60,10 +56,6 @@ CREATE INDEX i2 ON public.test (id, text);
 CREATE UNIQUE INDEX i3 ON public.test (id, text);
 
 CREATE INDEX i4 ON public.test USING gist (vector);
-
-CREATE INDEX i5 ON public.test USING btree (id, text);
-
-CREATE INDEX i6 ON public.test (id, text);
 
 CREATE INDEX i7_1 ON public.test (text COLLATE public.french varchar_pattern_ops DESC NULLS LAST);
 
