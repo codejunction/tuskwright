@@ -107,6 +107,21 @@ Decision: The project workspace gets an activity bar: Project (files), Database,
 - New-object templates are placed by loading them and asking the project's folder rules (`structure.properties` included); child objects are appended to the table's file.
 Consequences: everything goes through `workspace::call`, so both shells get it with no shell changes. No DB-side migration table: it would show up as a difference on every compare.
 
+## ADR-037: An index without USING is btree (departs from pgCodeKeeper)
+
+**Context.** PostgreSQL always writes the method back (`pg_get_indexdef`, `pg_get_constraintdef`,
+pg_dump: `USING btree`), but pgCodeKeeper compares a left-out method as different from `btree`. A
+project written by hand with `CREATE INDEX i ON t (c)` never matched the database it was deployed
+to: every deploy dropped and rebuilt those indexes, which blocks writes on a big table. Found on
+2026-12-31 by re-comparing after a deploy.
+
+**Decision.** With the user's yes, a missing method compares equal to `btree`, case-insensitively,
+for indexes and EXCLUDE constraints (`kinds::index::same_method`). Scripts still write what the
+source says. The `compare_indices` fixture's expected diff loses the rebuild of `i5` and `i6`.
+
+**Consequences.** One of the 312 parity fixtures now carries a Tuskwright expectation instead of
+pgCodeKeeper's. Changing `(c)` to `USING btree (c)` is no longer a change.
+
 ## ADR-036: No Intel Macs
 
 **Context.** The user wants Windows, Linux and Macs with Apple silicon only.

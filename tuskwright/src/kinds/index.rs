@@ -181,12 +181,19 @@ pub fn replace_sql(old: St, new: St, script: &mut Script) {
     ));
 }
 
+/// `USING btree` is the default, and the server always writes it out (`pg_get_indexdef`,
+/// `pg_get_constraintdef`), so a method left out compares equal to `btree`.
+pub fn same_method(a: &Option<String>, b: &Option<String>) -> bool {
+    let m = |x: &Option<String>| x.as_deref().unwrap_or("btree").to_ascii_lowercase();
+    m(a) == m(b)
+}
+
 fn compare_unalterable(a: &Index, b: &Index) -> bool {
     same_columns(&a.columns, &b.columns)
         && a.unique == b.unique
         && a.where_ == b.where_
         && a.includes == b.includes
-        && a.method == b.method
+        && same_method(&a.method, &b.method)
         && a.nulls_distinction == b.nulls_distinction
 }
 
